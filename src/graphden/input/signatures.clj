@@ -363,12 +363,18 @@
       name (assoc-in [:by-name name] base-fn-id))))
 
 
+(defn valid-declared-effects?
+  "Versioned rows store the authored keyword set as a JSON array of names.
+   An explicit empty declaration differs from an absent declaration."
+  [effects]
+  (and (or (vector? effects) (set? effects))
+       (every? #(and (or (string? %) (keyword? %))
+                     (contains? types/known-effect-categories (keyword %))) effects)))
+
+
 (defn- declared-effects
   [{:keys [id expects-effects]}]
-  ;; Versioned rows store the authored keyword set as a JSON array of names.
-  (when-not (and (or (vector? expects-effects) (set? expects-effects))
-                 (every? #(and (or (string? %) (keyword? %))
-                               (contains? types/known-effect-categories (keyword %))) expects-effects))
+  (when-not (valid-declared-effects? expects-effects)
     (context/reject! :invalid-effect-contract {:fn-id id}))
   (into #{} (map keyword) expects-effects))
 

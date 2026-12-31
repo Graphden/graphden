@@ -6,6 +6,7 @@
     [graphden.input.authoring-principal :as principal]
     [graphden.input.migration :as migration]
     [graphden.input.read-view :as view]
+    [graphden.input.signatures :as signatures]
     [graphden.input.stock-source :as stock]
     [graphden.input.storage :as input-storage]
     [graphden.packages.owned :as owned]
@@ -224,6 +225,12 @@
            (= #{:network} (:effects signature))))))
 
 
+(defn- child-declaration?
+  [{:keys [expects-effects] :as data}]
+  (and (every? #{:id :name :parent-ids :namespace-id :description :expects-effects} (keys data))
+       (or (nil? expects-effects) (signatures/valid-declared-effects? expects-effects))))
+
+
 (defn create!
   "Derive the child input inside the ordinary authorized writer."
   [ctx storage {:keys [parent-ids] :as data}]
@@ -233,7 +240,7 @@
     (if (or admin-secret? (structured-parents? storage parent-ids))
       (let [[parent & more] parent-ids]
         (when-not (and (:authenticated? (principal/current)) (vs/versioned-storage? storage)
-                       (empty? more) (every? #{:id :name :parent-ids :namespace-id :description} (keys data)))
+                       (empty? more) (child-declaration? data))
           (deny!))
         (let [frozen (view/collect storage parent (tenancy/browser-source-policy storage))
               input (get-in frozen [:fns parent :input-type-fn-id])

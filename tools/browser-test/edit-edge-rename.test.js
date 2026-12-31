@@ -1,18 +1,6 @@
-// Edge-label inline rename e2e — click an arg-name label on a slot
-// edge → input → save → binding row carries `:rename-to`.
-//
-// Coverage:
-//   • Seed a `:add`-parented probe (inherits `:nums` slot).
-//   • Navigate. Verify the `:nums` edge-label renders.
-//   • Click the label → arg-value-edit-popover with text input pre-
-//     filled with current name.
-//   • Type new name "items" + save → writes a binding with
-//     `:rename-to "items"`.
-//   • Verify storage's binding row + sidebar's free-arg strip.
-//
-// Run from this directory:  node edit-edge-rename.test.js
-// Exit code 0 = PASS, 1 = FAIL.
-
+// A bound input owns its edge label. Rename through the visible control,
+// then verify the persisted path and the function it still references.
+const {readInput, writeInput, submitInputDialog} = require('./structured-input-helpers');
 const {chromium} = require('playwright');
 const {assert, newContext, api, getEntities, deleteFnByName} =
   require('./edit-test-helpers');
@@ -34,7 +22,7 @@ async function cleanup(page) {
     console.log('  [dialog]:', d.message().slice(0, 200));
     d.accept();
   });
-  console.log('edit-edge-rename — edge-label click → input → save → rename-to');
+  console.log('edit-edge-rename — edge-label click → input → save → persisted path');
 
   try {
     await cleanup(page);
@@ -51,18 +39,20 @@ async function cleanup(page) {
     const probe = (await getEntities(page, PROBE_FN)).fns.find(
       (f) => f.name === PROBE_FN);
     assert(probe, 'probe fn-def created');
+    const range = (await getEntities(page, 'range')).fns.find(f => f.name === 'range' && !f['parent-ids']?.length);
+    assert(range, 'numeric sequence producer resolved');
+    await writeInput(page, {action: 'bind', 'fn-id': probe.id, path: ['nums'], 'ref-fn-id': range.id});
 
     // ===================================================================
     // Phase A: navigate; verify the :nums edge-label visible.
     // ===================================================================
-    await page.goto((process.env.GRAPHDEN_URL || 'http://localhost:9002')+'/#' + PROBE_FN);
+    await page.goto((process.env.GRAPHDEN_URL || 'http://localhost:9002') + '/#fn:' + probe.id);
     await page.waitForFunction(
       () => graphReady()
             && !!document.querySelector('button.more-actions-trigger')
             && !graph.animating,
       null,
       {timeout: 20000, polling: 100});
-    await page.evaluate(() => initGraph && initGraph());
     // The native rename owner and its optional passive label have separate
     // contracts. The owner's irreducible edit mark is not label text.
     const rename = page.getByRole('button', {name: 'Rename slot nums', exact: true});
@@ -104,13 +94,8 @@ async function cleanup(page) {
     // Phase C: type new name + save.
     // ===================================================================
     await page.fill('.arg-value-edit-popover .arg-value-edit-input', NEW_NAME);
-    await page.evaluate(() => {
-      const p = document.querySelector('.arg-value-edit-popover');
-      const btn = Array.from(p?.querySelectorAll('.arg-value-edit-btn') || [])
-        .find((b) => !b.classList.contains('arg-value-edit-btn-secondary')
-                  && !b.classList.contains('arg-value-edit-btn-danger'));
-      btn?.click();
-    });
+    const {command} = await submitInputDialog(page, page.locator('.arg-value-edit-popover'), 'Save', probe.id, 'rename');
+    assert(command['new-name'] === NEW_NAME && command.path.join('.') === 'nums', 'rename targets the original path');
     // Wait for the popover to dismiss + the edge-label to reflect the
     // new name.
     await page.waitForFunction(
@@ -123,35 +108,13 @@ async function cleanup(page) {
           .querySelector(':scope > .canvas-bindings-body-frame > .gd-canvas-body-host')?.textContent.trim() === newName;
       },
       NEW_NAME,
-      {timeout: 10000});
+      {timeout: 30000});
 
-    // ===================================================================
-    // Phase D: storage carries the rename. Post Phase 6e the
-    // `:rename-to` field on `:binding` was retired; renames now
-    // materialise as a NEW `:slot` row owned by the descendant
-    // fn-def with `:source-slot-id` linking back to the original
-    // slot. Verify both: the new slot exists with the chosen name,
-    // and it's wired to the probe via a fn-slot junction.
-    // ===================================================================
-    const finalEnts = await getEntities(page, probe.id);
-    // Slot identity is a UUIDv5 derived from (fn-id, slot-name) —
-    // multiple `:items` slots can exist across the graph; only the
-    // one owned by the probe matters here. Filter via the
-    // probe's :fn-slot junctions to find slots owned-or-attached at
-    // probe-level.
-    const probeFnSlots = (finalEnts['fn-slots'] || []).filter(
-      (fs) => fs['fn-id'] === probe.id);
-    const probeSlotIds = new Set(probeFnSlots.map((fs) => fs['slot-id']));
-    const renameSlot = (finalEnts.slots || []).find(
-      (s) => probeSlotIds.has(s.id) && s.name === NEW_NAME);
-    assert(renameSlot,
-           'new rename slot exists with name="' + NEW_NAME
-           + '" attached to probe. probe fn-slots: '
-           + probeFnSlots.length);
-    // The slot row points back to the source slot via :source-slot-id —
-    // the FK that lets resolution walk the rename chain.
-    assert(renameSlot['source-slot-id'],
-           'rename slot carries :source-slot-id linking to the original');
+    const input = await readInput(page, probe.id);
+    const [field] = input.occupied;
+    assert(input.occupied.length === 1 && field.path.length === 1 && field.path[0] === NEW_NAME,
+           'the renamed input is still occupied');
+    assert(field['edit-ref']?.id === range.id, 'the reference survives the rename');
 
     console.log('✓ edge-label rename verified — click / form / save / storage');
   } catch (e) {

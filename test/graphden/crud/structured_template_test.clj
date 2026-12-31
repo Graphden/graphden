@@ -145,3 +145,13 @@
                           [[:signature-source :root-entry :return] :text]
                           [[:configured-contract :fields] []]]]
       (is (thrown? clojure.lang.ExceptionInfo (check (assoc-in scope path value))) (str path)))))
+
+
+(deftest extending-a-function-can-declare-but-not-grant-effects
+  (let [child {:name "example" :parent-ids [(random-uuid)]}
+        accepted? #'authoring/child-declaration?]
+    (doseq [expected [nil [] #{} ["network"] ["db" "process"]]]
+      (is (accepted? (assoc child :expects-effects expected))))
+    (doseq [expected ["network" [nil] ["made-up"] {:db true}]]
+      (is (not (accepted? (assoc child :expects-effects expected)))))
+    (is (not (accepted? (assoc child :effects #{:network}))))))

@@ -248,21 +248,17 @@ async function _tourDeleteFn(id, options) {
 // Dependency data is only an ordering hint. Every deletion still performs
 // the exact receipt's fresh identity lookup and the server's normal DELETE.
 function _tourOrderFnDeletes(entries, graph) {
-  if (!Array.isArray(graph?.fns) || !Array.isArray(graph.bindings)
-      || !Array.isArray(graph['list-items'])) return entries;
+  if (!Array.isArray(graph?.fns)) return entries;
   const byId = new Map(entries.map(row => [row.id, row]));
   const own = new Set(byId.keys());
   const edges = new Map(entries.map(row => [row.id, new Set()]));
   const add = (from, to) => { if (own.has(from) && own.has(to)) edges.get(from).add(to); };
   for (const fn of graph.fns) {
-    for (const field of ['base-fn-id', 'return-type-fn-id', 'element-fn-id']) add(fn.id, fn[field]);
+    for (const field of ['base-fn-id', 'input-type-fn-id', 'return-type-fn-id', 'element-fn-id']) add(fn.id, fn[field]);
     for (const parent of fn['parent-ids'] || []) add(fn.id, parent);
   }
-  for (const binding of graph.bindings) {
-    for (const field of ['ref-fn-id', 'resolver-fn-id', 'type-override-fn-id']) add(binding['fn-id'], binding[field]);
-  }
-  const owners = new Map(graph.bindings.map(row => [row.id, row['fn-id']]));
-  for (const item of graph['list-items']) add(owners.get(item['binding-id']), item['ref-fn-id']);
+  // The subtree exposes structural dependencies only. References inside
+  // input expressions stay private and are enforced by the server on DELETE.
   const indegree = new Map(entries.map(row => [row.id, 0]));
   for (const dependencies of edges.values()) for (const id of dependencies) indegree.set(id, indegree.get(id) + 1);
   const queue = entries.filter(row => indegree.get(row.id) === 0);
@@ -281,6 +277,7 @@ function _tourOrderFnDeletes(entries, graph) {
 }
 
 async function _tourFnDeleteOrder(entries, options) {
+  if (entries.length < 2) return entries;
   const roots = new Set(entries.map(row => row['cleanup-order-root-id']).filter(Boolean));
   if (roots.size !== 1) return entries;
   const root = [...roots][0];

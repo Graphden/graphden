@@ -23,6 +23,7 @@
     [graphden.storage.protocol.core :as sp]
     [graphden.tenancy.context :as tctx]
     [graphden.types.core :as types]
+    [graphden.types.nominal :as nominal]
     [graphden.util.ns-path :as ns-path]
     [graphden.versioning.graph-rows :as graph-rows]))
 
@@ -527,6 +528,12 @@
    editor's chip text (`compactTypeChipText`) reads the same regex."
   [x]
   (cond
+    (and (sequential? x) (= (first x) (subs (str nominal/variable-tag) 1)))
+    (try
+      (nominal/variable-symbol (assoc (vec x) 0 nominal/variable-tag))
+      (catch clojure.lang.ExceptionInfo _
+        (throw (ex-info "Invalid type variable" {:type :validation-error/invalid-type-variable}))))
+
     (string? x) (if (wire-type-var? x) (symbol x) (keyword x))
 
     (map? x)

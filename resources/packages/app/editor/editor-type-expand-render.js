@@ -674,7 +674,7 @@ function appendStructuredInputFields(host, path, {inputDescriptor, ancestorTypes
       }
     }
     appendStructuredInputAction(row, structuredBind, 'bind', 'Bind', {
-      path: field['bind-path'], type: field.type, scalarModes: field['scalar-input-modes'], polymorphic: field['polymorphic?'],
+      path: field['bind-path'], type: field.type, scalarModes: field['scalar-input-modes'], candidateType: field['candidate-type'],
     });
     appendStructuredInputAction(row, structuredBind, 'rename', 'Rename', {path: field['rename-path']});
     appendStructuredInputAction(row, structuredBind, 'configure', 'Constraints', {...field, path: field['rename-path']});

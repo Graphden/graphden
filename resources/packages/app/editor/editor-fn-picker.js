@@ -191,7 +191,7 @@ function openFnPicker(opts) {
       const r = await authFetch(API.api_types_candidates, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ expected }),
+        body: JSON.stringify({expected: opts.candidateType ?? expected}),
       });
       if (!r.ok) { giveUp(); return; }
       data = await r.json();

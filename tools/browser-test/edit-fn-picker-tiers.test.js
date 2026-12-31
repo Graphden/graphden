@@ -15,20 +15,18 @@ const {assert, newContext, api, getEntities, deleteFnByName} =
   require('./edit-test-helpers');
 
 const BASE = process.env.GRAPHDEN_URL || 'http://localhost:9002';
-const OPEN = 'test-picker-tiers-open';
-const TEXT = 'test-picker-tiers-text';
+const {openInputs, writeInput} = require('./structured-input-helpers');
+const suffix = '-' + process.pid + '-' + Date.now().toString(36);
+const OPEN = 'test-picker-tiers-open' + suffix;
+const TEXT = 'test-picker-tiers-text' + suffix;
 
-async function openFuncPicker(page, fnName) {
-  await page.goto(BASE + '/#' + fnName);
-  await page.waitForSelector('.node-overlay[data-fn-name="' + fnName + '"]', {timeout: 30000});
-  await page.waitForSelector('.placeholder-binder', {timeout: 30000});
-  // :func is the callable slot — the one placeholder that is NOT the list anchor.
-  await page.evaluate(() => Array.from(document.querySelectorAll('.placeholder-binder'))
-    .find((b) => !b.classList.contains('is-seq-anchor')).click());
-  await page.waitForSelector('.fn-picker-popover', {timeout: 15000});
+async function openFuncPicker(page, owner) {
+  await page.goto(BASE + '/#fn:' + owner.id);
+  await openInputs(page, owner.id);
+  await page.getByRole('button', {name: 'Bind func', exact: true}).click();
+  await page.getByRole('button', {name: 'Choose function', exact: true}).click();
   // The server's candidate set is what makes the verdicts and counts final.
   await page.waitForSelector('.fn-picker-list[data-loaded="true"]', {timeout: 30000});
-  await page.waitForTimeout(300);
 }
 
 function readPicker(page) {
@@ -58,22 +56,20 @@ function readPicker(page) {
   const {browser, page} = await newContext(chromium, {boot: false});
   console.log('fn-picker-tiers — Explorer-shaped list: tiers as chips, folds, exact match, narrowing');
   try {
-    for (const n of [OPEN, TEXT]) { try { await deleteFnByName(page, n); } catch (_) {} }
-    const map = (await getEntities(page, 'map')).fns.find((f) => f.name === 'map');
+    const map = (await getEntities(page, 'core.hof/map')).fns.find((f) => f.name === 'map');
     assert(map, ':map resolved');
     await api(page, 'POST', '/api/entities/fn', 'name=' + OPEN + '&parent-ids=' + map.id);
     await api(page, 'POST', '/api/entities/fn', 'name=' + TEXT + '&parent-ids=' + map.id);
     const textFn = (await getEntities(page, TEXT)).fns.find((f) => f.name === TEXT);
     assert(textFn, TEXT + ' created');
-    for (const v of ['graph', 'den']) {
-      const r = await api(page, 'POST', '/api/sequence/append/' + textFn.id, {value: v});
-      assert(r && !r.error && r.status !== 400, 'appended "' + v + '" to :coll: ' + JSON.stringify(r).slice(0, 120));
-    }
+    const freeFn = (await getEntities(page, OPEN)).fns.find(f => f.name === OPEN);
+    assert(freeFn, OPEN + ' created');
+    await writeInput(page, {action: 'bind', 'fn-id': textFn.id, path: ['coll'], value: ['graph', 'den']});
 
     // ---- OPEN: a free type variable ----
-    await openFuncPicker(page, OPEN);
+    await openFuncPicker(page, freeFn);
     const open = await readPicker(page);
-    assert(/item:a\)/.test(open.expected || ''), 'nothing bound → Expected keeps the variable: ' + open.expected);
+    assert(/item:a(?:-\d+)?\)/.test(open.expected || ''), 'nothing bound → Expected keeps the variable: ' + open.expected);
     assert(open.total > 100, 'a free (item:a) slot admits many fns: ' + open.total);
     assert(open.groups.length >= 3, 'browse mode groups the fns by namespace: ' + open.groups.length);
     assert(open.groups.some((g) => !g.open), 'a long list starts with most groups folded');
@@ -110,7 +106,7 @@ function readPicker(page) {
     await page.keyboard.press('Escape');
 
     // ---- TEXT: :coll bound → a := text ----
-    await openFuncPicker(page, TEXT);
+    await openFuncPicker(page, textFn);
     const text = await readPicker(page);
     assert(/item:text\)/.test(text.expected || ''), 'binding :coll to text narrows :func\'s Expected: ' + text.expected);
     assert(text.total > 0 && text.total < open.total,

@@ -20,6 +20,7 @@
     [graphden.storage.graph-writer :as writer]
     [graphden.types.check :as check]
     [graphden.types.core :as types]
+    [graphden.types.nominal :as nominal]
     [graphden.types.validator :as validator]
     [graphden.versioning.storage.core :as vs]))
 
@@ -77,7 +78,7 @@
                  tagged (assoc :tagged-input-kind (name tagged))
                  (and (not fields) (wire-values/tagged-map? type)) (assoc :tagged-map-input? true)
                  bindable? (assoc :bind-path path :type type)
-                 (and bindable? (polymorphic? type)) (assoc :polymorphic? true)
+                 (and bindable? (polymorphic? type)) (assoc :candidate-type (nominal/encode-variables type))
                  renameable? (assoc :rename-path path))]
       (if fields
         (cond-> (assoc info :fields (into [] (keep #(wire-node editable-routes (conj path (:name %)) %)) fields))
@@ -399,7 +400,7 @@
                                                           (update :target-path rows/uuid-path)
                                                           (update :scope-path rows/uuid-path))))
                            modes (assoc :scalar-input-modes modes)
-                           (polymorphic? (:type field)) (assoc :polymorphic? true)
+                           (polymorphic? (:type field)) (assoc :candidate-type (nominal/encode-variables (:type field)))
                            (used id) (assoc :has-scoped-bindings true)
                            (and (not (used id)) (= "value" (:expression-kind row)))
                            (merge (occupied-editor-literal graph row modes))

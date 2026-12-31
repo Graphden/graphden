@@ -52,7 +52,7 @@ async function applyStructuredInput(proposal) {
 function structuredEditorField(field) {
   const edit = {
     path: field.path, type: field.type, bindingId: field['binding-id'], versionId: field['version-id'],
-    scalarModes: field['scalar-input-modes'], polymorphic: field['polymorphic?'],
+    scalarModes: field['scalar-input-modes'], candidateType: field['candidate-type'],
   };
   if (Object.hasOwn(field, 'edit-value')) edit.editValue = field['edit-value'];
   if (field['edit-value-format']) edit.editValueFormat = field['edit-value-format'];
@@ -529,13 +529,13 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
           const previousScalar = scalar?.draft() ?? scalarDraft;
           const previousFormat = formatControl?.value ?? format;
           closeInlineEdit();
-          // The general picker compares closed signatures. Type variables and callbacks
-          // are checked in their call-site scope, including saved arguments, by Preview.
-          const pickerType = field.polymorphic || (Array.isArray(expectedType) && expectedType[0] === 'fn') ? null : expectedType;
+          // Display the readable contract. Send tagged variables for matching
+          // so a type parameter and a named type can share the same spelling.
           openFnPicker({
             anchorEl,
             excludeIds: [fnId],
-            expectedType: pickerType,
+            expectedType,
+            candidateType: field.candidateType,
             waitForCompatibility: false, // Preview checks the chosen ref in the edited scope.
             onPick(fn, candidate) {
               const picked = fn?.id ? {id: fn.id, name: candidate?.qualified || fn.name} : ref;

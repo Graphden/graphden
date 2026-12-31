@@ -110,12 +110,15 @@ async function run() {
   ]);
 
   const host = {appendChild() {}, insertBefore() {}};
-  for (const polymorphic of [ctx.structuredEditorField({path: field.path, type: 'element', 'polymorphic?': true}),
-    {path: field.path, type: ['list', 'element'], polymorphic: true}]) {
-    ctx.openStructuredInputPopover({isConnected: true}, target, 'bind', polymorphic);
+  const variable = ['graphden.input/value-variable', 'element'];
+  for (const [type, wire] of [['element', variable], [['list', 'element'], ['list', variable]],
+    [['fn', {item: 'element'}, 'text'], ['fn', {item: variable}, 'text']]]) {
+    const input = ctx.structuredEditorField({path: field.path, type, 'candidate-type': wire});
+    ctx.openStructuredInputPopover({isConnected: true}, target, 'bind', input);
     popover.makeControl(host);
     buttons.get('Choose function')();
-    assert.equal(picker.expectedType, null);
+    assert.deepEqual(picker.expectedType, type);
+    assert.deepEqual(picker.candidateType, wire);
   }
   ctx.openStructuredInputPopover({isConnected: true}, target, 'bind', {path: field.path, type: field.type});
   popover.makeControl(host);

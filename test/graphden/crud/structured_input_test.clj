@@ -1,5 +1,6 @@
 (ns ^:serial graphden.crud.structured-input-test
   (:require
+    [cheshire.core :as json]
     [clojure.test :refer [deftest is testing]]
     [graphden.crud.entities.list :as entities]
     [graphden.crud.structured-input :as structured]
@@ -7,6 +8,7 @@
     [graphden.crud.structured-input-change :as change]
     [graphden.crud.structured-input-metadata :as metadata]
     [graphden.crud.structured-run :as run]
+    [graphden.crud.types-api :as types-api]
     [graphden.executor.browser-source :as source]
     [graphden.input.context :as context]
     [graphden.input.descriptor :as descriptor]
@@ -464,9 +466,10 @@
 (deftest picker-distinguishes-type-variables-from-literal-type-names
   (let [field {:name :item :kind :input-field :whole-bindable? true}
         project (fn [t] (#'structured/wire-node {[:item] field} [:item] (assoc field :type t)))]
-    (is (:polymorphic? (project 'element)))
-    (is (:polymorphic? (project '[:list element])))
-    (is (not (:polymorphic? (project :text))))))
+    (doseq [t ['element '[:list element] '[:fn {:item element} result]]]
+      (is (= t (-> (project t) :candidate-type json/generate-string (json/parse-string true) types-api/json->type))))
+    (is (nil? (:candidate-type (project :element))))
+    (is (thrown? clojure.lang.ExceptionInfo (types-api/json->type ["graphden.input/value-variable" ""])))))
 
 
 (deftest configure-compatible-refinement-on-a-bound-literal

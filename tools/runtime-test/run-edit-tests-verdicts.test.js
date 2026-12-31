@@ -46,6 +46,7 @@ case "$step" in
   fail:*) echo "  ✗ \${step#fail:}" >&2; exit 1 ;;
   strict:*) echo "AssertionError [ERR_ASSERTION]: create input probe" >&2; echo "    at probe (helper.js:\${step#strict:}:5)" >&2; exit 1 ;;
   timeout:*) echo "TimeoutError: locator.waitFor: Timeout 20000ms exceeded" >&2; echo "  - waiting for locator('\${step#timeout:}')" >&2; exit 1 ;;
+  role:*) echo "edit-a failed: locator.waitFor: Timeout 120000ms exceeded." >&2; echo "  - waiting for getByRole('button', {name: '\${step#role:}'})" >&2; exit 1 ;;
   diagnostic:*) echo '{"diagnostic":"ui-graph-walk-failure","kind":"timeout","frames":[{"file":"walk","line":'"\${step#diagnostic:}"'}]}' >&2; echo 'FAIL walkthrough; details withheld' >&2; exit 1 ;;
   rebuildfail:*) echo 1 > "$STUB_STATE/rebuilds"; echo 300 > "$STUB_STATE/clock"; echo "  ✗ late cleanup" >&2; exit 1 ;;
   recentfail:*) echo 1 > "$STUB_STATE/rebuilds"; echo 140 > "$STUB_STATE/clock"; echo "  ✗ compilation window" >&2; exit 1 ;;
@@ -305,6 +306,14 @@ console.log(' identical real selector timeouts stop after two attempts');
   const r = runSuite({ 'edit-a.test.js': ['timeout:.gd-tour-lesson-list', 'timeout:.gd-tour-lesson-list'] });
   assert(r.attempts('edit-a.test.js') === 2, 'same real timeout stops after attempt 2', r.out);
   assert(r.code !== 0 && /edit-a\.test\.js\(deterministic\)/.test(r.out), 'timeout stays red', r.out);
+}
+
+console.log(' message-only Playwright failures retain the exact role and label');
+{
+  const same = runSuite({'edit-a.test.js': ['role:Item1', 'role:Item1']});
+  assert(same.attempts('edit-a.test.js') === 2 && same.code !== 0, 'same role wait stops red', same.out);
+  const different = runSuite({'edit-a.test.js': ['role:Item1', 'role:Item2', 'pass']});
+  assert(different.attempts('edit-a.test.js') === 3 && different.code === 0, 'numbered labels differ', different.out);
 }
 
 console.log(' different timed-out selectors retain retry budget');

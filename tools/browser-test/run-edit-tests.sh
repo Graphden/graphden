@@ -494,6 +494,16 @@ failure_signature() {
   # raw DOM dump. Their structured frame receipt is the precise failure site.
   message="$(grep -m1 -E '"diagnostic":"ui-graph-walk-failure"' "$1" || true)"
   if [ -n "$message" ]; then printf '%s\n' "$message"; return 0; fi
+  # Some fixtures log only Playwright's message, without the error class.
+  # Compare the complete selector, including numeric field and item names.
+  message="$(grep -m1 -E 'locator[.][[:alnum:]]+: Timeout [0-9]+ms exceeded' "$1" || true)"
+  if [ -n "$message" ]; then
+    locator="$(grep -m1 -E 'waiting for (locator|getBy[[:alpha:]]+)\(' "$1" || true)"
+    if [ -n "$locator" ]; then
+      printf '%s %s\n' "$message" "$locator"
+      return 0
+    fi
+  fi
   message="$({ grep -m1 -E '^[[:space:]]*✗ ' "$1" || grep -m1 -E '[A-Za-z]*Error: |AssertionError \[ERR_ASSERTION\]: ' "$1"; } 2>/dev/null)"
   [ -n "$message" ] || return 0
   # Node's strict assertions often share a generic message. Keep the

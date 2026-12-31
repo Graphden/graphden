@@ -160,10 +160,12 @@
             groups (into groups (comp (filter group?) (map key)) children)
             candidates (set/difference routes seen)
             declarations (when (seq candidates) (view/authorized-functions storage candidates authorize!))
-            nested (into #{} (keep (fn [[id row]]
-                                     (when (and (= 1 (count (:parent-ids row))) (contains? constructors (first (:parent-ids row)))
-                                                (= 1 (count (view/owner-bindings storage id authorize!))))
-                                       id))) declarations)]
+            direct (keep (fn [[id {:keys [parent-ids]}]]
+                           (when (and (= 1 (count parent-ids)) (contains? constructors (first parent-ids)))
+                             id))
+                         declarations)
+            nested (into #{} (keep (fn [[id rows]] (when (= 1 (count rows)) id)))
+                         (view/bindings-by-owner storage direct authorize!))]
         (if (seq nested)
           (recur groups seen nested (inc depth) remaining)
           groups)))))
@@ -177,6 +179,7 @@
   (let [groups (or groups (discover-groups storage root authorize! constructors))
         tree (topology (view/collect-route-topology storage groups authorize!) root groups constructors)
         leaves (filter :target (tree-seq :group :children tree))
+        _ (view/prefetch-mounts! storage (map :target leaves) authorize!)
         factories (into {} (map (fn [{:keys [owner path] :as occurrence}]
                                   (let [factory (prepare-factory occurrence)]
                                     (when-not (fn? factory) (reject! owner))

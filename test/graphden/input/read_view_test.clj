@@ -5,6 +5,7 @@
     [graphden.input.callback-storage :as callback-storage]
     [graphden.input.migration :as migration]
     [graphden.input.read-view :as view]
+    [graphden.input.snapshot-batch :as batch]
     [graphden.input.stock-source :as stock]
     [graphden.packages.records.ids :as ids]
     [graphden.storage.remote.core :as remote]))
@@ -269,3 +270,36 @@
       (is (false? (empty-local? (assoc declarations relation [{:id (random-uuid) :fn-id b}])))))
     (is (thrown? clojure.lang.ExceptionInfo
           (view/empty-owners? (remote/from-bundle declarations) [a b] #(when (= b (:id %)) :interface))))))
+
+
+(deftest sibling-mounts-share-reads-but-recheck-every-owner
+  (let [roots (vec (repeatedly 20 random-uuid))
+        storage (remote/from-bundle {:fn (mapv #(hash-map :id %) roots)})
+        read! batch/read-through
+        reads (atom [])
+        checked (atom [])
+        authorize! (fn [row] (swap! checked conj (:id row)) nil)]
+    (with-redefs [batch/read-through
+                  (fn [scope store kind ids field fetch]
+                    (read! scope store kind ids field
+                           (fn [missing]
+                             (swap! reads conj [kind (set missing)])
+                             (fetch missing))))]
+      (view/with-application-reads storage authorize!
+                                   (fn [store policy]
+                                     (view/prefetch-mounts! store roots policy)
+                                     (is (= [[:fn (set roots)] [:fn-slot (set roots)]] @reads))
+                                     (reset! checked [])
+                                     (doseq [root roots]
+                                       (is (= #{root} (set (keys (:fns (view/collect store root policy)))))))
+                                     (is (= roots @checked))
+                                     (is (= 2 (count @reads))))))))
+
+
+(deftest sibling-prefetch-never-suppresses-authorization-errors
+  (let [roots (vec (repeatedly 2 random-uuid))
+        storage (remote/from-bundle {:fn (mapv #(hash-map :id %) roots)})
+        deny! (fn [_] (throw (ex-info "Denied" {:type :forbidden})))]
+    (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Denied"
+          (view/with-application-reads storage deny!
+                                       #(view/prefetch-mounts! %1 roots %2))))))

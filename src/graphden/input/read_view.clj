@@ -366,6 +366,24 @@
                candidates relations)))))
 
 
+(defn prefetch-mounts!
+  "Read sibling route dependencies together inside the active application
+   snapshot. Only the physical rows are shared. Each occurrence still checks
+   permissions, installation and its own closure limits when collected."
+  [storage roots authorize!]
+  (when (and *application-reads* (identical? authorize! (first *application-reads*)))
+    (doseq [batch (partition-all 32 (distinct roots))
+            :when (next batch)]
+      (try
+        (read-rows storage batch authorize! nil)
+        (catch clojure.lang.ExceptionInfo error
+          ;; A union can exceed the per-factory budget. Stop prefetching this
+          ;; batch and leave every individual limit in force.
+          (when-not (= {:type :input/unresolved-contract :code :stored-input-function-limit}
+                       (select-keys (ex-data error) [:type :code]))
+            (throw error)))))))
+
+
 (defn- collect*
   [storage roots authorize! detached?]
   (freeze roots (read-rows storage roots authorize! detached?)))

@@ -514,7 +514,9 @@
                 :return-type-fn-id fn-version-return-type-fn-id-field-uuid
                 :anonymous-hash fn-version-anonymous-hash-field-uuid
                 :expects-effects fn-version-expects-effects-field-uuid
-                :lambda-params fn-version-lambda-params-field-uuid}}
+                :lambda-params fn-version-lambda-params-field-uuid}
+        ;; Reverse input-use checks run before deletion, across all branches.
+        :tweaks {:input-type-fn-id {:indexed? true}}}
    :fn-slot {:identity-fields #{:org-id}
              :uuids {:fn-id fn-slot-version-fn-id-field-uuid
                      :slot-id fn-slot-version-slot-id-field-uuid

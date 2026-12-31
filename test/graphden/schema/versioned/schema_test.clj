@@ -175,7 +175,8 @@
           "fn-version.name keeps the base's index — check-fn-name-collision!
            bounds its candidate query on it"))
     (testing "bounded source owner queries stay indexed after ref demotion"
-      (doseq [[entity field] [[:fn-slot-version :fn-id]
+      (doseq [[entity field] [[:fn-version :input-type-fn-id]
+                              [:fn-slot-version :fn-id]
                               [:input-binding-version :fn-id]
                               [:input-binding-version :ref-fn-id]
                               [:input-binding-version :resolver-fn-id]

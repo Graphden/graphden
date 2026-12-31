@@ -45,7 +45,28 @@ async function checkRefreshFence() {
   assert.equal(opened, 1);
 }
 
+function checkConstraintTypes() {
+  const document = {
+    createElement: () => ({append() {}, appendChild() {}, insertBefore() {}, setAttribute() {}}),
+    createTextNode: text => text,
+  };
+  let selected;
+  const ctx = vm.createContext({
+    document, window: {gdStructuredInputFor: () => ({})},
+    Option: function() { return document.createElement('option'); },
+    openInlineEditPopover: config => config.makeControl(document.createElement('div')),
+    loadCompatibleTypeOptions(select, expected) { selected = expected; },
+  });
+  vm.runInContext(source, ctx);
+  const variable = ['graphden.input/value-variable', 'item'];
+  for (const [type, wire] of [['item', variable], [['list', 'item'], ['list', variable]], ['text', undefined]]) {
+    ctx.openInputPolicyPopover({}, {fnId: 'owner'}, {path: ['value'], type, 'candidate-type': wire});
+    assert.deepEqual(selected, wire ?? type);
+  }
+}
+
 async function run() {
+  checkConstraintTypes();
   await checkRefreshFence();
   const requests = [];
   const buttons = new Map();

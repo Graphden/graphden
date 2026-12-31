@@ -295,7 +295,7 @@ function structuredJsonDraft(node, type) {
 }
 
 // Structured input actions share the inline edit popover.
-function openInputPolicyPopover(anchorEl, {fnId, isCurrent}, {path, type}) {
+function openInputPolicyPopover(anchorEl, {fnId, isCurrent}, {path, type, 'candidate-type': candidateType}) {
   const view = window.gdStructuredInputFor(fnId);
   const policy = view?.policies?.find(row => JSON.stringify(row.path) === JSON.stringify(path))?.policy || {};
   const boxes = {};
@@ -317,7 +317,7 @@ function openInputPolicyPopover(anchorEl, {fnId, isCurrent}, {path, type}) {
       picker.appendChild(new Option('Keep current type', ''));
       if (policy['type-override-fn-id']) picker.appendChild(new Option('Use declared type', ':reset'));
       host.insertBefore(picker, host.firstChild);
-      if (type != null) loadCompatibleTypeOptions(picker, type, {includePrimitives: true});
+      if (type != null) loadCompatibleTypeOptions(picker, candidateType ?? type, {includePrimitives: true});
       return picker;
     },
     async doSave(control, dialog) {

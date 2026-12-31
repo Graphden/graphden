@@ -530,6 +530,10 @@
         reset (#'metadata/configure {} updated (assoc command :previous (:policy command) :policy {}))]
     (is (= :create operation))
     (is (not= id (:id row)))
+    (let [graph (structured/edit-analysis {} updated owner)
+          field (first (structured/visible-occupied-fields updated graph))]
+      (is (= :text (:declared-type field)))
+      (is (= [:refine :text [:matches "^#[a-f0-9]{4}$"]] (:type field))))
     (is (= (:policy command) (structured/field-policy row)))
     (is (= :remove (:operation reset)))
     (is (= (:id row) (get-in reset [:row :id])))

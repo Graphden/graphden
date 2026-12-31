@@ -8,6 +8,8 @@
     [graphden.crud.structured-input :as structured]
     [graphden.crud.structured-input-bind :as bind]
     [graphden.crud.structured-run :as run]
+    [graphden.executor.browser-plan :as wire]
+    [graphden.executor.browser-server-values :as values]
     [graphden.input.access :as access]
     [graphden.input.read-view :as view]
     [graphden.input.route-mounts :as mounts]
@@ -20,6 +22,17 @@
 
 
 (use-fixtures :once (golden/fixture (ns-name *ns*)))
+
+
+(deftest nested-jvm-results-preserve-data-without-changing-browser-literals
+  (let [id (random-uuid)
+        t [:map :keyword :any]
+        result {:rows [{:ids [id] :score 1.5}]}]
+    (is (= result (values/project-jvm t result)))
+    (is (thrown? clojure.lang.ExceptionInfo (wire/encode-result result)))
+    (doseq [unsafe [{:rows [Double/NaN]} {:rows [(Object.)]} {:rows [{id true}]}
+                    {:rows (nth (iterate vector id) 68)}]]
+      (is (thrown? clojure.lang.ExceptionInfo (values/project-jvm t unsafe))))))
 
 
 (deftest configured-pure-dictionary-run-keeps-the-result-wire-boundary
@@ -65,9 +78,9 @@
 
 (deftest uuid-results-keep-their-declared-type
   (let [id (random-uuid)]
-    (is (= id (#'run/project-result :uuid id)))
-    (is (thrown? clojure.lang.ExceptionInfo (#'run/project-result :uuid (str id))))
-    (is (thrown? clojure.lang.ExceptionInfo (#'run/project-result :text id)))))
+    (is (= id (values/project-jvm :uuid id)))
+    (is (thrown? clojure.lang.ExceptionInfo (values/project-jvm :uuid (str id))))
+    (is (thrown? clojure.lang.ExceptionInfo (values/project-jvm :text id)))))
 
 
 (deftest pure-record-run-checks-both-wire-boundaries
@@ -324,4 +337,7 @@
         row (bind/checked-row ctx frozen {:fn-id owner :path [:coll] :ref-fn-id target} (random-uuid))
         edited (assoc-in frozen [:bindings (:id row)] row)]
     (is (= target (:ref-fn-id row)))
-    (is (nil? (:runnable (run/editor-input ctx edited owner))))))
+    (let [{:keys [analysis runnable]} (run/editor-input ctx edited owner)]
+      (is (nil? runnable))
+      (is (= [{:path [:coll] :binding-id (:id row)}]
+             (mapv #(select-keys % [:path :binding-id]) (structured/visible-occupied-fields edited analysis)))))))

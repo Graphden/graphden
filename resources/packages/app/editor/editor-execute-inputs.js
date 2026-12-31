@@ -479,7 +479,10 @@ function mountStructuredRunInputs(body, descriptor, fnId) {
   const paths = descriptor?.['run-reference-paths'] ?? [];
   if (descriptor?.status === 'available' && (descriptor['run-available'] === true || paths.length > 0)
       && descriptor.kind === 'input-record') {
-    const root = structuredRunGroup(descriptor.fields, body, {
+    const configuration = new Set(descriptor['configure-only'] || []);
+    const fields = Array.isArray(descriptor.fields)
+      ? descriptor.fields.filter(field => !configuration.has(field?.name)) : null;
+    const root = structuredRunGroup(fields, body, {
       referencePaths: new Set(paths.map(path => JSON.stringify(path))),
       fnId,
     });
@@ -493,7 +496,7 @@ function mountStructuredRunInputs(body, descriptor, fnId) {
         revision++;
         status.textContent = '';
       });
-      if (!descriptor.fields.length) {
+      if (!fields.length) {
         const note = document.createElement('div');
         note.className = 'execute-no-args-note';
         note.textContent = 'No remaining inputs.';

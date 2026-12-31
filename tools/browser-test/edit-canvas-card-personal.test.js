@@ -3,7 +3,7 @@
 const {componentsForRequest, decode: decodeComponentPlanReplies} = require('./component-plan-replies');
 const {chromium} = require('playwright');
 const {assert, newContext, api, BASE, waitForServerHealthy, getEntities} = require('./edit-test-helpers');
-const {editCopiedLiteral} = require('./structured-input-helpers');
+const {deleteCopiedNamespaces, editCopiedLiteral} = require('./structured-input-helpers');
 const {undoConfiguration} = require('./configuration-undo-test-helpers');
 const {unexpectedSelectiveCopyErrors} = require('./selective-copy-errors');
 const {observeRootServerCalls, withoutRecoveredServerErrors, rootServerDiagnostic} = require('./root-server-call-test-helpers');
@@ -149,15 +149,15 @@ const {observeUIPlanLoads, captureLoadedUIComponents, waitForLoadedUIComponents,
     await select(groupWitness.id);
     await page.evaluate(id => {
       const card = document.querySelector('.node-overlay[data-original-fn-id="' + id + '"]');
-      const run = card.querySelector('.fn-run-trigger');
-      if (!run) throw new Error('native Run target missing');
-      run.focus(); window.cardFocusProof = {card, run,
+      const menu = card.querySelector('.ancestor-line[data-level="1"] button.more-actions-trigger');
+      if (!menu) throw new Error('native ancestor actions missing');
+      menu.focus(); window.cardFocusProof = {card, menu,
         group: card.querySelector('.ancestor-line[data-level="1"]').dataset.groupId};
     }, groupWitness.id);
     phase = 'personal-inheritance';
     const inheritedActivation = await activate(inheritance);
-    assert(await page.evaluate(() => cardFocusProof.card.isConnected && document.activeElement === cardFocusProof.run
-      && cardFocusProof.card.querySelector('.fn-run-trigger') === cardFocusProof.run
+    assert(await page.evaluate(() => cardFocusProof.card.isConnected && document.activeElement === cardFocusProof.menu
+      && cardFocusProof.card.querySelector('.ancestor-line[data-level="1"] button.more-actions-trigger') === cardFocusProof.menu
       && cardFocusProof.card.querySelector('.ancestor-line[data-level="1"]').dataset.groupId !== cardFocusProof.group),
       'actual personal grouping updates retained native row/control without losing focus');
     await select(mi.id);
@@ -366,10 +366,7 @@ const {observeUIPlanLoads, captureLoadedUIComponents, waitForLoadedUIComponents,
         const expected = new Set(copy.manifest.functions.map(row => row.id));
         const actual = [...(result.deleted || []), ...(result['already-absent'] || [])];
         assert(actual.length === expected.size && new Set(actual).size === expected.size && actual.every(id => expected.has(id)), 'only exact created component cohort cleaned');
-        for (const namespace of [...copy.manifest.namespaces].reverse()) {
-          const result = await api(page, 'DELETE', '/api/entities/ns/' + namespace.id, undefined, headers);
-          assert(result.ok || result.status === 200 || result.status === 404, 'only exact receipt namespace cleaned');
-        }
+        await deleteCopiedNamespaces(copy);
       }
     } finally { await browser.close(); }
   }

@@ -217,3 +217,28 @@
     (is (= {} (wire/decode-arguments formats {})))
     (doseq [invalid [(Object.) identity #{1} {:a 1 "a" 2}]]
       (is (thrown? clojure.lang.ExceptionInfo (wire/decode-arguments formats {:attrs invalid}))))))
+
+
+(deftest optional-identity-fields-never-admit-request-ids
+  (let [field {:kind :input-field :name :target :type :fn-ref :required false}
+        surface {:root {:type {:target :fn-ref} :fields [field]} :routes {[:target] field}}
+        projected (#'run/run-surface surface)]
+    (is (= {} (wire/argument-type projected)))
+    (is (empty? (get-in projected [:root :fields])))
+    (is (empty? (:routes projected)))
+    (doseq [unsafe [(assoc-in surface [:routes [:target] :required] true)
+                    (assoc surface :routes {})
+                    (assoc-in surface [:routes [:target] :type] :any)]]
+      (is (= unsafe (#'run/run-surface unsafe))))))
+
+
+(deftest optional-untyped-lists-are-bounded-before-execution
+  (doseq [type [:sequence [:list :any]]]
+    (let [field {:kind :input-field :type type :required false}
+          surface {:root {:type {:items type}} :routes {[:items] field}}
+          formats (wire/argument-formats surface)
+          args {:items ["one" 2]}]
+      (is (= {[:items] :jsonb} formats))
+      (is (= args (wire/decode-arguments formats args)))
+      (is (thrown? clojure.lang.ExceptionInfo (wire/decode-arguments formats {:items [(Object.)]})))
+      (is (= {:items type} (wire/argument-type (assoc-in surface [:routes [:items] :required] true)))))))

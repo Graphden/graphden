@@ -8,6 +8,7 @@
     [graphden.input.arguments :as arguments]
     [graphden.input.callback-input :as callback-input]
     [graphden.input.context :as context]
+    [graphden.input.format :as format]
     [graphden.input.frame :as frame]
     [graphden.input.generic-runtime :as generic]
     [graphden.input.host-callable :as host]
@@ -58,6 +59,8 @@
              (some #(and (= address (:address %)) (= domain (:type %)))
                    (vals (get-in analysis [:public-input :routes]))))
     (ir/reject! :supplied-callable-validation-required {:address address}))
+  (when (format/callback-map? domain)
+    (ir/reject! :callback-map-validation-required {:address address :domain domain}))
   (validator/build domain))
 
 

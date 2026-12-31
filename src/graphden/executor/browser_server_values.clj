@@ -69,6 +69,14 @@
     (project* t bounded)))
 
 
+(defn project-jvm
+  "Bound and validate the original JVM types before JSON serializes them."
+  [t value]
+  (let [bounded (wire/decode-input-value (wire/encode-jvm-result value))]
+    ((validator/build t) bounded)
+    (project* t bounded)))
+
+
 (defn input
   "Ingress accepts exactly the declared value; extra fields cannot become
    hidden captures or executable reference envelopes."

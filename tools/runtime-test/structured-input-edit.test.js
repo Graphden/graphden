@@ -55,7 +55,13 @@ async function checkConstraintTypes() {
   let selected, undo;
   const ctx = vm.createContext({
     document, installTabTrap() {},
-    window: {addEventListener() {}, gdStructuredInputFor: () => ({policies: [{path: inputPath, policy: previous}]})},
+    window: {addEventListener() {}, gdStructuredInputFor: () => ({policies: [{path: inputPath, policy: previous}]}),
+      gdMountBindingBody(owner, text, surface, facts) {
+        assert.equal(surface, 'seal-checkbox');
+        assert.ok(['required', 'terminal'].includes(facts.key));
+        assert.ok(owner.contains(text));
+      },
+      gdCanvasBindingsGraph: {disposeWithin(owner) { assert.equal(owner, host); }}},
     Option: function() { return document.createElement('option'); },
     loadCompatibleTypeOptions(select, expected) { selected = expected; },
     gdUndoRecord(spec) { undo = spec.undo; },
@@ -94,6 +100,8 @@ async function checkConstraintTypes() {
       'unsupported root keeps the named type picker only');
   }
   open(wire, wire);
+  assert.deepEqual(host.querySelectorAll('input').map(box => [box.getAttribute('aria-label'), box.checked]),
+    [['Seal against descendants', false], ['Require it here', true]]);
   const controls = host.querySelectorAll('.type-execution-select');
   assert.equal(controls.length, 2, 'never treat refinement data as a type');
   assert.equal(controls[0].getAttribute('aria-label'), 'Execution profile for Map value');

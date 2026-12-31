@@ -78,7 +78,7 @@
 
 
 (defn- encode*
-  [v depth remaining {:keys [authoring? sequences?] :as options}]
+  [v depth remaining {:keys [authoring? sequences? jvm-result?] :as options}]
   (value-budget! depth remaining)
   (cond
     (nil? v) ["nil"]
@@ -94,8 +94,8 @@
     ["vector" (mapv #(encode* % (inc depth) remaining options) v)]
     (map? v) (encode-map v (inc depth) remaining options)
     (and authoring? (set? v)) ["set" (mapv #(encode* % (inc depth) remaining options) v)]
-    (and authoring? (uuid? v)) ["uuid" (str v)]
-    (and authoring? (float? v) (Double/isFinite (double v)))
+    (and (or authoring? jvm-result?) (uuid? v)) ["uuid" (str v)]
+    (and (or authoring? jvm-result?) (float? v) (Double/isFinite (double v)))
     [(if (instance? Float v) "float32" "float") (str v)]
     :else (reject! :unsupported-value {})))
 
@@ -125,6 +125,13 @@
    node/depth limits. Unlike literal export, this accepts a lazy :list result."
   [v]
   (encode* v 0 (volatile! max-value-nodes) {:sequences? true}))
+
+
+(defn encode-jvm-result
+  "Bound a JVM Run result before HTTP serialization. Preserve UUIDs and
+   finite decimals in nested data without changing the browser protocol."
+  [v]
+  (encode* v 0 (volatile! max-value-nodes) {:sequences? true :jvm-result? true}))
 
 
 (defn- decode-map

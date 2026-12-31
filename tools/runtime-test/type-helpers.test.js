@@ -205,6 +205,20 @@ test('shortTypeLabel is the one compact notation every row uses', () => {
 });
 
 
+test('expanded nullable inputs keep one unambiguous refinement name', () => {
+  const shape = ['refine', 'text', ['matches', '^test$']];
+  const named = {'type-row?': true, return: shape};
+  const field = ['union', 'null', shape];
+  ctx.richTypes = {tag: named, makeTag: {return: shape}};
+  assert(ctx.inlineTypeLabel(field) === 'null|tag', 'only type declarations supply a label');
+  assert(ctx.inlineTypeLabel(shape) === 'tag', 'the expanded member keeps its name');
+  ctx.richTypes = {tag: named, other: named};
+  assert(ctx.inlineTypeLabel(field) === 'null|text', 'ambiguous refinements keep their base type');
+  ctx.richTypes = richTypes;
+  assert(ctx.inlineTypeLabel(field) === 'null|text', 'a branch switch clears prior names');
+  assert(field[2] === shape, 'display does not replace the input contract');
+});
+
 // compactTypeChipText — record types render as their field list, never
 // "[object Object]" (the picker's server rows carried the object as `flat`).
 assert(ctx.compactTypeChipText({ status: 'int', body: 'text' }, null) === '{status,body}',

@@ -17,7 +17,7 @@
 // Exit code 0 = PASS, 1 = FAIL.
 
 const {chromium} = require('playwright');
-const {assert, newContext, api, getEntities, deleteFnByName,
+const {assert, newContext, api, nodeApiJson, getEntities, deleteFnByName,
        waitForServerHealthy} = require('./edit-test-helpers');
 
 
@@ -46,10 +46,11 @@ async function cleanup(page) {
     // ===================================================================
     // Seed: fn under :app.
     // ===================================================================
-    // full-dump: needs the :app and :core namespace rows, which are not in
-    // :const's subtree closure — no single fn root covers all three.
-    const ents = await getEntities(page);
-    const constFn = ents.fns.find((f) => f.name === 'const');
+    const [ents, candidates] = await Promise.all([
+      nodeApiJson('GET', '/api/graph/entities?scope=tree'),
+      nodeApiJson('GET', '/api/graph/entities?scope=search&q=const'),
+    ]);
+    const constFn = candidates.fns.find((f) => f.name === 'const');
     const fromNs = (ents.namespaces || []).find((n) => n.name === FROM_NS);
     const toNs = (ents.namespaces || []).find((n) => n.name === TO_NS);
     assert(constFn && fromNs && toNs,

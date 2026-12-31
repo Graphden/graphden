@@ -3,7 +3,7 @@
 const {componentsForRequest, decode: decodeComponentPlanReplies} = require('./component-plan-replies');
 const {chromium} = require('playwright');
 const {assert, newContext, api, nodeApi, BASE, waitForServerHealthy, getEntities} = require('./edit-test-helpers');
-const {editCopiedLiteral} = require('./structured-input-helpers');
+const {deleteCopiedNamespaces, editCopiedLiteral, openInputs} = require('./structured-input-helpers');
 const {undoConfiguration} = require('./configuration-undo-test-helpers');
 const {savePresentationAudit} = require('./canvas-presentation-audit');
 const {unexpectedSelectiveCopyErrors} = require('./selective-copy-errors');
@@ -135,8 +135,9 @@ const {captureLoadedUIComponents, waitForLoadedUIComponents, drainUIPlanReplies}
     const bindings = await createCopy('canvas-bindings', owner);
     await editLiteral(bindings, '_class', 'parts', 'gd-canvas-bindings-personal gd-canvas-bindings-', 0);
     await page.evaluate(() => hideAllInlineHosts());
-    await page.waitForSelector('.seal-badge', {timeout: 60000});
-    await page.locator('.seal-badge').first().click();
+    await openInputs(page, witness.id);
+    await page.locator('.type-inline-host[data-structured-inputs]:visible')
+      .getByRole('button', {name: 'Constraints inputs', exact: true}).press('Enter');
     await page.waitForSelector('.seal-popover input[type="checkbox"]');
     await page.evaluate(() => {
       const box = document.querySelector('.seal-popover input[type="checkbox"]'); box.focus();
@@ -240,10 +241,7 @@ const {captureLoadedUIComponents, waitForLoadedUIComponents, drainUIPlanReplies}
         const expected = new Set(copy.manifest.functions.map(row => row.id));
         const actual = [...(result.deleted || []), ...(result['already-absent'] || [])];
         assert(actual.length === expected.size && new Set(actual).size === expected.size && actual.every(id => expected.has(id)), 'only receipt-owned component cohort cleaned');
-        for (const namespace of [...copy.manifest.namespaces].reverse()) {
-          const result = await api(page, 'DELETE', '/api/entities/ns/' + namespace.id, undefined, headers);
-          assert(result.ok || result.status === 200 || result.status === 404, 'only receipt namespace cleaned');
-        }
+        await deleteCopiedNamespaces(copy);
       }
       if (completed) {
         async function metadataReceipt(stage) {

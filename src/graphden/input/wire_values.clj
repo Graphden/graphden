@@ -87,7 +87,7 @@
   [surface]
   (reduce-kv (fn [t path {:keys [kind type required]}]
                (if (and (= :input-field kind) (false? required)
-                        (= :any type) (= :any (get-in t path)))
+                        (contains? #{:any :sequence [:list :any]} type) (= type (get-in t path)))
                  (assoc-in t path :jsonb)
                  t))
              (types/resolve-alias (get-in surface [:root :type]))
@@ -105,15 +105,16 @@
 
 (defn argument-formats
   [surface]
-  (into (json-formats {} [] (argument-type surface))
-        (keep (fn [[path {:keys [kind type]}]]
-                (when (= :input-field kind)
-                  (cond
-                    (= :jsonb (types/resolve-alias type)) [path :jsonb]
-                    (scalar-modes type) [path :keyword]
-                    (tagged-map? type) [path :map]
-                    :else (when-let [kind (tagged-input-kind type)] [path kind])))))
-        (:routes surface)))
+  (let [plain (json-formats {} [] (argument-type surface))]
+    (into plain
+          (keep (fn [[path {:keys [kind type]}]]
+                  (when (= :input-field kind)
+                    (cond
+                      (or (plain path) (= :jsonb (types/resolve-alias type))) [path :jsonb]
+                      (scalar-modes type) [path :keyword]
+                      (tagged-map? type) [path :map]
+                      :else (when-let [kind (tagged-input-kind type)] [path kind])))))
+          (:routes surface))))
 
 
 (defn- decode-tagged-arguments

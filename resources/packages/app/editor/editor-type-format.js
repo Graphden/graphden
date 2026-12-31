@@ -207,6 +207,32 @@ function shortTypeLabel(rich) {
 }
 
 
+// The wire carries expanded constraints. Index each authorized registry
+// snapshot once. Ambiguous names must not imply a particular declaration.
+const refinementLabels = new WeakMap();
+function refinementLabel(type) {
+  if (!Array.isArray(type) || type[0] !== 'refine' || typeof richTypes !== 'object' || !richTypes) return type;
+  let labels = refinementLabels.get(richTypes);
+  if (!labels) {
+    labels = new Map();
+    for (const [name, entry] of Object.entries(richTypes)) {
+      if (!entry?.['type-row?'] || entry.return?.[0] !== 'refine') continue;
+      const key = JSON.stringify(entry.return);
+      labels.set(key, labels.has(key) ? null : name);
+    }
+    refinementLabels.set(richTypes, labels);
+  }
+  return labels.get(JSON.stringify(type)) ?? type;
+}
+
+function inlineTypeLabel(type) {
+  if (Array.isArray(type) && type[0] === 'union' && type.length === 3 && type.includes('null')) {
+    return compactTypeChipText(type.map(refinementLabel), null);
+  }
+  return shortTypeLabel(refinementLabel(type));
+}
+
+
 // Render the type-resolution chain from `slotTypeProvenance`.
 //
 // Two parts:
@@ -485,4 +511,40 @@ function formatServerTypeTexts(root) {
       }
     } catch (_) { /* not a type literal — leave as printed */ }
   }
+}
+
+// Only summarize the editable wire value already present on this card.
+// Configured references, hidden values and unrepresentable literals stay opaque.
+function structuredBindingLabel(field) {
+  const value = field['edit-value'];
+  if (!field['has-scoped-bindings'] && !field['edit-ref']
+      && typeof value === 'string' && /^\s{1,48}$/u.test(value)) {
+    return displayLiteralLabel('"' + value + '"');
+  }
+  return {text: structuredBindingSummary(field), title: null};
+}
+
+function structuredBindingSummary(field) {
+  if (field['has-scoped-bindings']) return 'Has configured inputs';
+  const ref = field['edit-ref'];
+  if (ref) return ref.name ? 'Function · ' + ref.name : 'Function reference';
+  if (!Object.hasOwn(field, 'edit-value')) return null;
+  const value = field['edit-value'];
+  if (Array.isArray(value)) {
+    const [tag, data, name] = value;
+    if (tag === 'keyword') return ':' + (data ? data + '/' : '') + name;
+    if (field['edit-value-format'] !== 'tagged') return null;
+    if (tag === 'uuid') return data;
+    if (Array.isArray(data) && ['map', 'vector', 'set'].includes(tag)) {
+      const unit = tag === 'map' ? 'field' : 'item';
+      return data.length + ' ' + unit + (data.length === 1 ? '' : 's');
+    }
+    return null;
+  }
+  if (value === null) return 'null';
+  if (typeof value === 'string') {
+    const chars = Array.from(value.slice(0, 100));
+    return JSON.stringify(chars.length > 48 ? chars.slice(0, 47).join('') + '…' : value);
+  }
+  return typeof value === 'boolean' || typeof value === 'number' ? String(value) : null;
 }

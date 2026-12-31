@@ -5,6 +5,7 @@
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.auth.provider :as auth]
     [graphden.crud.structured-input :as structured]
+    [graphden.crud.structured-input-bind :as binding]
     [graphden.crud.structured-input-change :as change]
     [graphden.crud.structured-input-metadata :as metadata]
     [graphden.crud.type-check :as type-check]
@@ -143,6 +144,20 @@
           (is (= #{:browser-main} (get (callback updated) 4)) (pr-str updated))
           (is (= #{:jvm-server} (get (callback (display (:id (fn-named :server-child)))) 4)))
           (is (= :execution-var (first (get (callback (display (:id (fn-named :wrapper)))) 4))))
+          (let [target (:id (fn-named :pure-callback))
+                bind {:fn-id owner :path ["handler"] :ref-fn-id target}]
+            (is (thrown? clojure.lang.ExceptionInfo
+                  (binding/preview ctx (assoc bind :ref-fn-id (:id (fn-named :server-callback))))))
+            (let [approval (binding/preview ctx bind)
+                  result (binding/bind! ctx (assoc bind :expected-state (:expected-state approval)))
+                  current (some #(when (= [:handler] (:path %)) %) (:occupied (display owner)))]
+              (is (:committed result))
+              (is (= (:binding-id result) (:binding-id current)))
+              (is (= target (get-in current [:edit-ref :id])))
+              (let [remove-command {:fn-id owner :binding-id (:binding-id result)}
+                    preview (change/preview ctx :remove remove-command)]
+                (is (:committed (change/apply! ctx :remove
+                                               (merge remove-command (select-keys preview [:expected-version :expected-state]))))))))
           (let [switch (-> command
                            (assoc :previous (:policy saved))
                            (assoc-in [:policy :type 2 4] ["jvm-server"]))

@@ -131,6 +131,17 @@
       (is (not (::run/open-callback? (inspect (update-in graph [:obligations 0] merge patch))))))))
 
 
+(deftest callback-map-inspection-requires-the-exact-public-domain
+  (let [address [[(random-uuid) []] [(random-uuid)]]
+        domain [:map :keyword [:fn {:item :text} :int #{} #{:browser-main}]]
+        graph {:public-input {:root {:fields [{:kind :input-field :address address :type domain}]}}}
+        failure {:address address :domain domain :code :callback-map-validation-required}
+        inspect #(#'run/open-callback-analysis graph %)]
+    (is (::run/open-callback? (inspect failure)))
+    (is (nil? (inspect (assoc failure :address [[(random-uuid) []] []]))))
+    (is (nil? (inspect (assoc-in failure [:domain 2 4] #{:jvm-server}))))))
+
+
 (deftest internal-handles-require-the-original-native-contract
   (let [signature {:args {:port :int} :return [:fn {} :bool #{} #{:jvm-server}]
                    :effects #{} :execution #{:jvm-server}}
@@ -212,3 +223,33 @@
                      (assoc-in graph [:scopes [id] :fn-id] (random-uuid))
                      (assoc-in graph [:scopes [] :bindings address :reference :actual-type] [:list :text])]]
       (is (not (allowed? changed))))))
+
+
+(deftest closure-read-needs-an-exact-local-parameter-projection
+  (let [scope [(random-uuid) [(random-uuid)]]
+        source [scope [(random-uuid)]]
+        target [scope [(random-uuid)]]
+        graph {:projections [{:from target :source source :actual-type :text}]
+               :closures {:callback {:callable-type [:fn {:item :text} :int #{} #{:browser-main}]
+                                     :call-sites [{:target source :parameter :item :value-path []}]}}}
+        accepted? #(#'run/parameter-read? % target :text)]
+    (is (accepted? graph))
+    (doseq [[path value] [[[:projections 0 :actual-type] :any]
+                          [[:closures :callback :callable-type 1 :item] :int]
+                          [[:closures :callback :call-sites 0 :target] target]
+                          [[:closures :callback :call-sites 0 :value-path] [:nested]]]]
+      (is (not (accepted? (assoc-in graph path value)))))))
+
+
+(deftest opaque-execution-requires-compiled-jvm-evidence-for-every-scope
+  (let [sig {:effects #{} :execution #{:jvm-server}}
+        scope {:signature (assoc sig :execution :unknown) :signature-source {:root-entry sig}}
+        graph {:compiled-input? true :scopes {[] scope [:nested] scope}}
+        check #'run/check-data-execution!]
+    (is (nil? (check graph)))
+    (doseq [[path value] [[[:compiled-input?] false]
+                          [[:scopes [:nested] :signature-source :root-entry] nil]
+                          [[:scopes [:nested] :signature-source :root-entry :execution] #{:browser-main}]
+                          [[:scopes [:nested] :signature :execution] #{:browser-main}]
+                          [[:scopes [] :signature :effects] :unknown]]]
+      (is (thrown? clojure.lang.ExceptionInfo (check (assoc-in graph path value)))))))

@@ -10,7 +10,7 @@
 //   G. The Explorer's namespace rename → Undo → old name; its trash on the
 //      namespace → Undo → re-created; its trash on a graph → Undo → revived.
 const {chromium} = require('playwright');
-const {assert, newContext, api, getEntities, deleteFnByName, waitForServerHealthy, submitInlineRow, BASE}
+const {assert, newContext, api, nodeApiJson, getEntities, deleteFnByName, waitForServerHealthy, submitInlineRow, BASE}
   = require('./edit-test-helpers');
 const {writeInput, readInput} = require('./structured-input-helpers');
 const {changeTourInput, openRowActionsFor} = require('./tutorial-tour-helpers');
@@ -30,7 +30,7 @@ async function cleanup(page) {
     try { await deleteFnByName(page, n); } catch (_) {}
   }
   try {
-    const ents = await getEntities(page);
+    const ents = await nodeApiJson('GET', '/api/graph/entities?scope=tree');
     for (const ns of (ents.namespaces || [])) {
       if (ns.name === NS || ns.name === NS_RENAMED) await api(page, 'DELETE', '/api/entities/ns/' + ns.id);
     }
@@ -266,7 +266,7 @@ const undoToast = (page) => page.evaluate(() => {
     // The Explorer's own rename / trash on a namespace and on a graph.
     await page.evaluate(() => { if (typeof clearSearch === 'function') clearSearch(); });
     await api(page, 'POST', '/api/entities/ns', 'name=' + NS);
-    const nsRow = (await getEntities(page)).namespaces.find((n) => n.name === NS && !n['parent-id']);
+    const nsRow = (await nodeApiJson('GET', '/api/graph/entities?scope=tree')).namespaces.find((n) => n.name === NS && !n['parent-id']);
     assert(nsRow, 'the namespace was created');
     await api(page, 'POST', '/api/entities/fn', 'name=' + NSFN + '&namespace-id=' + nsRow.id);
     // Rows made over the API are not in the tree yet — a hash change
@@ -394,7 +394,7 @@ const undoToast = (page) => page.evaluate(() => {
     await page.click('#gd-undo-toast .gd-undo-toast-btn');
     await page.waitForFunction((n) => Array.from(document.querySelectorAll('.ns-header'))
       .some((x) => x.querySelector('.ns-label')?.textContent.trim() === n), NS, {timeout: 30000, polling: 200});
-    assert((await getEntities(page)).namespaces.some((n) => n.name === NS && !n['parent-id']),
+    assert((await nodeApiJson('GET', '/api/graph/entities?scope=tree')).namespaces.some((n) => n.name === NS && !n['parent-id']),
       'the namespace is back');
     console.log('  G3: namespace delete → Undo → re-created ✓');
 

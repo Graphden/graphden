@@ -23,7 +23,7 @@
 // Exit code 0 = PASS, 1 = FAIL.
 
 const {chromium} = require('playwright');
-const {assert, newContext, api, getEntities} = require('./edit-test-helpers');
+const {assert, newContext, api, nodeApiJson, getEntities} = require('./edit-test-helpers');
 const {readInput, writeInput} = require('./structured-input-helpers');
 
 const BASE = process.env.GRAPHDEN_URL || 'http://localhost:9002';
@@ -33,7 +33,7 @@ const FAIL_FN = 'e2e-sum-is-five';
 
 
 async function findNs(page, name, parentId) {
-  const ents = await getEntities(page);
+  const ents = await nodeApiJson('GET', '/api/graph/entities?scope=tree');
   return (ents.namespaces || []).find(
     (n) => n.name === name && (n['parent-id'] || null) === (parentId || null));
 }

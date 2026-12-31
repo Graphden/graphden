@@ -133,11 +133,21 @@
 
 (defn verified-callable-reference?
   [{:keys [compiled-input? closures] :as graph} {:keys [from mode] :as dependency}]
-  (and compiled-input?
-       (case mode
-         :graph-callable (contains? closures from)
-         :callable-producer (checked-producer? graph dependency)
-         false)))
+  (case mode
+    :graph-callable
+    (or (and compiled-input? (contains? closures from))
+        (when (::run/open-callback? graph)
+          (let [binding (get-in graph [:scopes (second (first from)) :bindings from])
+                actual (get-in closures [from :callable-type])
+                expected (:expected-type binding)]
+            (and (= (:binding-id dependency) (:binding-id binding))
+                 (= {:kind :ref :fn-id (:target-fn-id dependency)} (:expression binding))
+                 (true? (get-in binding [:reference :capture-resolved?]))
+                 (= actual (get-in binding [:reference :callable-type]))
+                 (types/fn-type? expected) (types/fn-type? actual)
+                 (types/subtype? actual expected)))))
+    :callable-producer (and compiled-input? (checked-producer? graph dependency))
+    false))
 
 
 (defn- checked-surface?
@@ -267,10 +277,16 @@
                (some? expected-type) (= expected-type (:type node))
                (not-any? concealed-type? [expected-type (:type declared)])
                (or (= :checked status)
-                   (and compiled-input? (= :deferred status) (= :runtime-type-obligation reason)
-                        (or (checked-literal? scope address row expected-type)
-                            (compiled-reference? graph scope address row)))))
-      {:path path :type expected-type :binding-id binding-id})))
+                   (and (= :deferred status) (= :runtime-type-obligation reason)
+                        (if compiled-input?
+                          (or (checked-literal? scope address row expected-type)
+                              (compiled-reference? graph scope address row))
+                          (run/editable-open-reference? graph address expected-type)))))
+      (cond-> {:path path :type expected-type :binding-id binding-id}
+        (and (not= expected-type (:type declared))
+             (not (polymorphic? (:type declared)))
+             (= expected-type (get-in scope [::local-types address])))
+        (assoc :declared-type (:type declared))))))
 
 
 (defn visible-occupied-fields
@@ -282,8 +298,12 @@
                        (:dependencies graph))]
     (letfn [(visit-scope
               [uses names]
-              (let [{:keys [configured-contract declared-contract] :as scope} (get-in graph [:scopes uses])]
-                (visit uses scope [] names configured-contract declared-contract)))
+              (let [{:keys [configured-contract declared-contract metadata-proofs] :as scope} (get-in graph [:scopes uses])
+                    local (into {} (keep (fn [{:keys [address type-policy policy-row asserted-type]}]
+                                           (when (and (= :accepted type-policy) (= fn-id (:origin-fn-id policy-row)))
+                                             [address asserted-type])))
+                                (vals metadata-proofs))]
+                (visit uses (assoc scope ::local-types local) [] names configured-contract declared-contract)))
             (visit
               [uses scope ids names node declared]
               (let [address [[fn-id uses] ids]]
@@ -614,7 +634,11 @@
                                         view (if links? (with-type-origins ctx graph view) view)
                                         rule (when (and links? (= :available (:status view))) (return-rule ctx graph))
                                         runnable? (and runnable (= :available (:status view)))
-                                        basis (when runnable? (repeat-basis snapshot runnable (:fields view)))
+                                        configuration (when runnable?
+                                                        (into #{} (comp (map :name) (remove #(contains? (:free-slots runnable) %)))
+                                                              (:fields view)))
+                                        basis (when runnable?
+                                                (repeat-basis snapshot runnable (remove (comp configuration :name) (:fields view))))
                                         fields (when (and editor? (= :available (:status view))) (visible-occupied-fields ctx graph))
                                         policies (when (and editable? (= :available (:status view)))
                                                    (editor-policies ctx graph view fields))
@@ -628,6 +652,7 @@
                                               computed-effects (assoc :computed-effects computed-effects)
                                               rule (assoc :return-rule rule)
                                               runnable? (assoc :run-available true)
+                                              (seq configuration) (assoc :configure-only (vec (sort configuration)))
                                               (and reference-offer (= :available (:status view)))
                                               (assoc :run-reference-paths (:paths reference-offer))
                                               (and exec-ctx editor? (= :available (:status view)))

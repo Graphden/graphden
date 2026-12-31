@@ -49,6 +49,13 @@ const REF_FN = 'cmp-ref' + RUN_ID;
 const CHAIN_FNS = ['cmp-middle', 'cmp-leaf', 'cmp-top'].map((name) => name + RUN_ID);
 const PAIR_FN = 'cmp-pair' + RUN_ID;
 
+async function fixtureId(page, name) {
+  const result = await api(page, 'GET', '/api/graph/entities?scope=search&q=' + encodeURIComponent(name));
+  const rows = result.fns.filter(row => row.name === name);
+  assert(rows.length === 1, 'unique function in the fixture: ' + name);
+  return rows[0].id;
+}
+
 async function writeEntity(page, type, fields, {id, branch} = {}) {
   const status = await page.evaluate(async ({type, fields, id, branch}) => {
     const body = new URLSearchParams();
@@ -66,7 +73,7 @@ async function writeEntity(page, type, fields, {id, branch} = {}) {
 async function cleanup(page) {
   try {
     const ents = await page.evaluate(async (branch) => {
-      const r = await window.authFetch('/api/graph/entities',
+      const r = await window.authFetch('/api/graph/entities?scope=index',
                                        {headers: {'X-Graphden-Branch': branch}});
       return r.ok ? r.json() : null;
     }, FEAT);
@@ -124,7 +131,7 @@ async function cleanup(page) {
     // =================================================================
     assert((await api(page, 'POST', '/api/branches', {name: FEAT}))?.ok,
            'feat branch created');
-    const mainEnts = await api(page, 'GET', '/api/graph/entities');
+    const mainEnts = await api(page, 'GET', '/api/graph/entities?scope=index');
     const constFn = mainEnts.fns.find((f) => f.name === 'const');
     assert(constFn, ':const baseline resolved');
     const created = await page.evaluate(async ({name, parentId, branch}) => {
@@ -157,8 +164,7 @@ async function cleanup(page) {
     }, {name: COSM_FN, parentId: constFn.id});
     assert(cosmCreated.body.includes('created successfully'),
            'cosmetic probe created on main');
-    const cosmId = ((await api(page, 'GET', '/api/graph/entities'))?.fns || [])
-      .find((f) => f.name === COSM_FN)?.id;
+    const cosmId = await fixtureId(page, COSM_FN);
     assert(cosmId, 'cosmetic probe id resolved');
     const cosmEdit = await page.evaluate(async ({id, branch}) => {
       const body = new URLSearchParams();
@@ -176,9 +182,8 @@ async function cleanup(page) {
     assert(cosmEdit === 200, 'description-only edit landed on feat: ' + cosmEdit);
     // Effects probe: composed from :coalesce on main (pure); on feat
     // its :value slot gets a ref to :current-time-ms → effects grow.
-    const allEnts = await api(page, 'GET', '/api/graph/entities');
-    const coalesce = allEnts.fns.find((f) => f.name === 'coalesce');
-    const timeFn = allEnts.fns.find((f) => f.name === 'current-time-ms');
+    const coalesce = mainEnts.fns.find((f) => f.name === 'coalesce');
+    const timeFn = mainEnts.fns.find((f) => f.name === 'current-time-ms');
     assert(coalesce && timeFn, ':coalesce + :current-time-ms resolved');
     const effCreated = await page.evaluate(async ({name, parentId}) => {
       const body = new URLSearchParams();
@@ -192,8 +197,7 @@ async function cleanup(page) {
       return await r.text();
     }, {name: EFF_FN, parentId: coalesce.id});
     assert(effCreated.includes('created successfully'), 'effects probe created');
-    const effId = ((await api(page, 'GET', '/api/graph/entities'))?.fns || [])
-      .find((f) => f.name === EFF_FN)?.id;
+    const effId = await fixtureId(page, EFF_FN);
     const featHeaders = {'X-Graphden-Branch': FEAT};
     assert(effId && (await readInput(page, effId)).fields.some(field => field.name === 'value'),
       'effects probe exposes its inherited value input');
@@ -201,7 +205,8 @@ async function cleanup(page) {
       action: 'bind', 'fn-id': effId, path: ['value'], 'ref-fn-id': timeFn.id,
     }, featHeaders);
     assert(timeBind.committed, 'time-ref binding landed on feat');
-    // Value probe: bound on main, retuned on feat.
+    // Close the value probe on main so its descendants introduce no second
+    // open default when composed with the reference probe.
     const valCreated = await page.evaluate(async ({name, parentId}) => {
       const body = new URLSearchParams();
       body.set('name', name);
@@ -212,10 +217,9 @@ async function cleanup(page) {
         body: body.toString(),
       });
       return await r.text();
-    }, {name: VAL_FN, parentId: coalesce.id});
+    }, {name: VAL_FN, parentId: constFn.id});
     assert(valCreated.includes('created successfully'), 'value probe created');
-    const valId = ((await api(page, 'GET', '/api/graph/entities'))?.fns || [])
-      .find((f) => f.name === VAL_FN)?.id;
+    const valId = await fixtureId(page, VAL_FN);
     const valBind = await writeInput(page, {
       action: 'bind', 'fn-id': valId, path: ['value'], value: 1,
     });
@@ -250,8 +254,7 @@ async function cleanup(page) {
       return await r.text();
     }, {name: REF_FN, parentId: coalesce.id});
     assert(refCreated.includes('created successfully'), 'ref probe created');
-    const refId = ((await api(page, 'GET', '/api/graph/entities'))?.fns || [])
-      .find((f) => f.name === REF_FN)?.id;
+    const refId = await fixtureId(page, REF_FN);
     const refBind = await writeInput(page, {
       action: 'bind', 'fn-id': refId, path: ['value'], 'ref-fn-id': constFn.id,
     });
@@ -266,21 +269,13 @@ async function cleanup(page) {
     let chainParent = valId;
     for (const name of CHAIN_FNS) {
       await writeEntity(page, 'fn', {name, 'parent-ids': chainParent});
-      const entities = await api(page, 'GET', '/api/graph/entities');
-      chainParent = entities.fns.find((fn) => fn.name === name)?.id;
-      assert(chainParent, 'long chain identity resolved: ' + name);
+      chainParent = await fixtureId(page, name);
     }
     const chainTopId = chainParent;
-    // equal? has two scalar inputs; add takes one list input (:nums).
-    // This fixture tests independent composition branches, not arithmetic.
-    const core = allEnts.namespaces.find(ns => ns.name === 'core' && !ns['parent-id']);
-    const logic = allEnts.namespaces.find(ns => ns.name === 'logic' && ns['parent-id'] === core?.id);
-    const pairParent = allEnts.fns.find(fn => fn.name === 'equal?' && fn['namespace-id'] === logic?.id);
-    assert(core && logic && pairParent, 'core.logic.equal? resolved for two independent composition branches');
-    await writeEntity(page, 'fn', {name: PAIR_FN, 'parent-ids': pairParent.id});
-    const pairEntities = await api(page, 'GET', '/api/graph/entities');
-    const pairId = pairEntities.fns.find((fn) => fn.name === PAIR_FN)?.id;
-    for (const [name, ref] of [['a', chainTopId], ['b', refId]]) {
+    // The two subgraphs have independent return types.
+    await writeEntity(page, 'fn', {name: PAIR_FN, 'parent-ids': coalesce.id});
+    const pairId = await fixtureId(page, PAIR_FN);
+    for (const [name, ref] of [['value', chainTopId], ['default', refId]]) {
       const bound = await writeInput(page, {
         action: 'bind', 'fn-id': pairId, path: [name], 'ref-fn-id': ref,
       });
@@ -928,7 +923,7 @@ async function cleanup(page) {
     ]);
     await page.waitForSelector('#branch-chip-btn', {timeout: 30000});
     const applied = await page.evaluate(async ({branch, nm}) => {
-      const r = await window.authFetch('/api/graph/entities',
+      const r = await window.authFetch('/api/graph/entities?scope=index',
                                        {headers: {'X-Graphden-Branch': branch}});
       const d = await r.json();
       return (d.fns || []).some((f) => f.name === nm);

@@ -393,6 +393,19 @@ function boot({ effects = false } = {}) {
       'missing required leaf cannot replace the draft');
   }
 
+  {
+    const t = boot();
+    const body = t.doc.createElement('div');
+    const descriptor = {kind: 'input-record', status: 'available', 'run-available': true,
+      'configure-only': ['target'], fields: [
+        {kind: 'input-field', name: 'target', type: 'fn-ref', required: false, 'required-now?': false},
+      ]};
+    const form = t.ctx.mountStructuredRunInputs(body, descriptor);
+    assert(body.querySelectorAll('input').length === 0 && JSON.stringify(form.read()) === '{}',
+      'optional graph identities stay in the editor and cannot be sent through Run');
+    assert(descriptor.fields.length === 1, 'the editor descriptor retains the binding target');
+  }
+
   console.log(' structured Repeat restores atomically against a fresh authorized snapshot');
   {
     const t = boot();

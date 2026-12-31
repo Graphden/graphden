@@ -51,6 +51,7 @@ function hideAllInlineHosts() {
 window.hideAllInlineHosts = hideAllInlineHosts;
 function disposeInlineTypeBodies(root) {
   window.gdCanvasTypeStructureGraph.disposeWithin(root);
+  window.gdCanvasValuesGraph.disposeWithin(root);
   window.gdCanvasBindingsGraph.disposeWithin(root);
   window.gdCanvasMetadataGraph?.disposeWithin(root);
 }

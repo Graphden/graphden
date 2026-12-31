@@ -74,7 +74,7 @@ function recordExpansionFields(rich, shape, typeId) {
 // Render one mini-chip wrapped in a row that may carry a left
 // affordance (field-name / tag) plus a recursive child slot. Returns
 // the row element.
-function buildInlineTypeRow(label, rich, path, parentAncestors, editContext) {
+function buildInlineTypeRow(label, rich, path, parentAncestors, editContext, occupied = false) {
   const row = document.createElement('div');
   row.className = 'type-inline-row';
 
@@ -112,8 +112,17 @@ function buildInlineTypeRow(label, rich, path, parentAncestors, editContext) {
   const expandable = editContext?.inputDescriptor ? editContext.inputDescriptor.fields.length > 0 : isTypeExpandable(rich);
   const mark = expandable ? window.gdAppendTypeControlMark(chip,
     expandedTypePaths.has(path) ? '▾' : '▸') : null;
-  const display = () => ({label: shortTypeLabel(rich), title: 'Type: ' + formatTypeHumanReadable(rich)});
-  const body = window.gdMountTypeStructureBody(chip, chip, 'chip', display(), {titleElement: chip, nativeTitle});
+  const display = () => ({label: inlineTypeLabel(rich), title: 'Type: ' + formatTypeHumanReadable(rich)});
+  let body;
+  if (occupied) {
+    const host = document.createElement('span');
+    host.className = 'gd-canvas-body-host';
+    chip.appendChild(host);
+    chip.title = nativeTitle;
+    body = window.gdCanvasValuesGraph.mount(chip, host, 'type-chip', display());
+  } else {
+    body = window.gdMountTypeStructureBody(chip, chip, 'chip', display(), {titleElement: chip, nativeTitle});
+  }
   window.gdCanvasTypeStructureGraph.bind(chip, () => body.update(display()));
   row.appendChild(chip);
 
@@ -690,42 +699,6 @@ function appendStructuredInputFields(host, path, {inputDescriptor, ancestorTypes
   }
 }
 
-// Only summarize the editable wire value already present on this card.
-// Configured references, hidden values and unrepresentable literals stay opaque.
-function structuredBindingLabel(field) {
-  const value = field['edit-value'];
-  if (!field['has-scoped-bindings'] && !field['edit-ref']
-      && typeof value === 'string' && /^\s{1,48}$/u.test(value)) {
-    return displayLiteralLabel('"' + value + '"');
-  }
-  return {text: structuredBindingSummary(field), title: null};
-}
-
-function structuredBindingSummary(field) {
-  if (field['has-scoped-bindings']) return 'Has configured inputs';
-  const ref = field['edit-ref'];
-  if (ref) return ref.name ? 'Function · ' + ref.name : 'Function reference';
-  if (!Object.hasOwn(field, 'edit-value')) return null;
-  const value = field['edit-value'];
-  if (Array.isArray(value)) {
-    const [tag, data, name] = value;
-    if (tag === 'keyword') return ':' + (data ? data + '/' : '') + name;
-    if (field['edit-value-format'] !== 'tagged') return null;
-    if (tag === 'uuid') return data;
-    if (Array.isArray(data) && ['map', 'vector', 'set'].includes(tag)) {
-      const unit = tag === 'map' ? 'field' : 'item';
-      return data.length + ' ' + unit + (data.length === 1 ? '' : 's');
-    }
-    return null;
-  }
-  if (value === null) return 'null';
-  if (typeof value === 'string') {
-    const chars = Array.from(value.slice(0, 100));
-    return JSON.stringify(chars.length > 48 ? chars.slice(0, 47).join('') + '…' : value);
-  }
-  return typeof value === 'boolean' || typeof value === 'number' ? String(value) : null;
-}
-
 function appendOccupiedStructuredInputs(host, path, {inputDescriptor, ancestorTypes, structuredBind}) {
   const labels = inputDescriptor['bound-fields'] || [];
   const editable = structuredBind && inputDescriptor.occupied;
@@ -745,14 +718,18 @@ function appendOccupiedStructuredInputs(host, path, {inputDescriptor, ancestorTy
   for (const field of editable || []) {
     if (!Array.isArray(field.path) || !field.path.length || !field['binding-id'] || !field['version-id'] || field.type == null) continue;
     const label = field.path.join('.');
-    const row = buildInlineTypeRow(label, field['display-type'] ?? field.type, path + '/occupied/' + field['binding-id'], ancestorTypes);
+    const row = buildInlineTypeRow(label, field['display-type'] ?? field.type, path + '/occupied/' + field['binding-id'], ancestorTypes, {fieldLabel: label}, true);
     row.classList.add('structured-bound-row');
     const {text: summary, title} = structuredBindingLabel(field);
     if (summary !== null) {
       // graph-first-exception: The expanded chip belongs to the current canvas disclosure.
       const current = document.createElement('span');
       current.className = 'structured-bound-value';
-      current.textContent = summary;
+      current.setAttribute('aria-label', title || summary);
+      const body = document.createElement('span');
+      body.className = 'gd-canvas-body-host';
+      current.appendChild(body);
+      window.gdCanvasValuesGraph.mount(row, body, 'value-label', {label: summary});
       if (title) current.title = title;
       if (field['literal-repr']) {
         const rendered = renderHiccup(field['literal-repr']);
@@ -765,6 +742,15 @@ function appendOccupiedStructuredInputs(host, path, {inputDescriptor, ancestorTy
         }
       }
       row.insertBefore(current, row.querySelector('.type-inline-child'));
+    }
+    if (field['declared-type'] != null) {
+      const history = document.createElement('span');
+      history.className = 'gd-canvas-body-host';
+      row.insertBefore(history, row.querySelector('.type-inline-child'));
+      window.gdCanvasValuesGraph.mount(row, history, 'type-history', {history: [
+        {label: inlineTypeLabel(field['declared-type']), 'source-label': label, kind: 'slot'},
+        {label: inlineTypeLabel(field.type), 'source-label': label, kind: 'binding-override'},
+      ]});
     }
     appendStructuredInputAction(row, structuredBind, 'type', 'Recheck type', field);
     appendStructuredInputAction(row, structuredBind, 'rename', 'Rename', {path: field.path});

@@ -52,7 +52,10 @@
     (is (= 2 (count (get-in result [:view :filters :also]))))
     (let [stored (entities/view-members ctx (get-in result [:view :filters]))
           direct (entities/view-members ctx {:uses [const-id get-id] :name "match-http-view"})
-          run (installed/execute-branch-local ctx saved-id {})]
+          run (installed/execute-branch-local ctx saved-id {})
+          plan (structured/plan ctx saved-id {})
+          result ((:invoke plan) {} ctx)]
+      (is (= (set (map :id (:fns run))) (set (map :id (:fns result)))))
       (is (= #{(:id candidate)} (into #{} (map :id) (:fns direct))) (pr-str direct))
       (is (= #{(:id candidate)} (into #{} (map :id) (:fns stored))) (pr-str stored))
       (is (= #{(:id candidate)} (into #{} (map :id) (:fns run))) (pr-str run)))))

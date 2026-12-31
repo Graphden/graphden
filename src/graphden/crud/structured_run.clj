@@ -110,20 +110,6 @@
                  (recur source (conj seen address))))))))))
 
 
-(defn- project-result
-  [t value]
-  ;; JSON handles UUIDs and finite floats directly. Validate the original
-  ;; scalar before serialization. Composite results use the bounded codec.
-  (let [base (loop [base t]
-               (if (types/refine-type? base)
-                 (recur (types/refine-base base))
-                 base))]
-    (if (or (and (= :uuid base) (uuid? value))
-            (and (contains? #{:numeric :float} base) (float? value) (Double/isFinite (double value))))
-      (validator/validate! t value)
-      (values/project t value))))
-
-
 (defn- free-slots
   [surface]
   (into {} (map (fn [{:keys [name origin-field-id result-address]}]
@@ -249,6 +235,12 @@
         result (get-in root [:signature :return])
         closed? (= {} (get-in analysis [:public-input :root :type]))]
     (cond
+      ;; Keyword dictionaries have data keys. Validate their contents with
+      ;; the bounded result codec before projecting any value to the caller.
+      (and (:compiled-input? analysis) (= :checked (:status analysis))
+           (= [:map :keyword :any] result))
+      (validator/checked-type result)
+
       (and (empty? (:closures analysis)) (hiccup-result? result))
       (projected-field (validator/checked-type result))
 
@@ -337,14 +329,30 @@
                dependencies))))
 
 
+(defn- parameter-read?
+  "A projected call-site parameter stays inside the same closure. Only
+   its exact declared domain can account for the deferred field read."
+  [{:keys [projections closures]} address expected]
+  (some (fn [{:keys [from source actual-type]}]
+          (when (and (= address from) (= (first address) (first source)) (= actual-type expected))
+            (some (fn [{:keys [callable-type call-sites]}]
+                    (and (types/fn-type? callable-type)
+                         (some (fn [{:keys [target parameter value-path]}]
+                                 (and (= source target) (= [] value-path)
+                                      (= expected (get (types/fn-args callable-type) parameter))))
+                               call-sites)))
+                  (vals closures))))
+        projections))
+
+
 (defn- open-callback-analysis
   "An open public callback permits inspection, never invocation. Account
    for each deferred read on the public fields or their value edges."
-  [{:keys [obligations] :as analysis} {:keys [address code]}]
+  [{:keys [obligations] :as analysis} {:keys [address code domain]}]
   (let [reads (public-reads analysis)
         missing (reads address)]
-    (when (and (some callable-leaf? (public-leaves analysis))
-               (case code
+    (when (and (case code
+                 :callback-map-validation-required (and (= domain missing) (format/callback-map? missing))
                  :supplied-callable-validation-required (types/fn-type? missing)
                  :runtime-obligations-required (and (or (types/fn-type? missing) (format/callback-map? missing))
                                                     (some #(= address (:address %)) obligations))
@@ -353,9 +361,22 @@
                          (and address (= :value-type kind) (= :field-read trigger) (= [address kind trigger] id)
                               (empty? additional-types) (some? expected-type)
                               (or (= expected-type (reads address))
-                                  (referenced-read? analysis address expected-type))))
+                                  (referenced-read? analysis address expected-type)
+                                  (parameter-read? analysis address expected-type))))
                        obligations))
       (assoc analysis ::open-callback? true))))
+
+
+(defn editable-open-reference?
+  "An unfinished callback may expose a verified value edge for editing.
+   Its read still needs validation before the graph may run."
+  [analysis address expected]
+  (and (::open-callback? analysis)
+       (referenced-read? analysis address expected)
+       (some #(and (= [address :value-type :field-read] (:id %))
+                   (= address (:address %)) (= expected (:expected-type %))
+                   (empty? (:additional-types %)))
+             (:obligations analysis))))
 
 
 (defn- inspect-input
@@ -424,17 +445,47 @@
   (project-public-input ctx root #(free-slots (update-in % [:root :fields] (partial filterv :required-now?)))))
 
 
+(defn- check-data-execution!
+  "For a compiled graph with only data supplied by the caller, a closure
+   passed through a collection may leave the aggregate profile unknown.
+   Verify each native implementation, including every captured body."
+  [{:keys [scopes compiled-input?]}]
+  (doseq [{:keys [signature signature-source]} (vals scopes)]
+    (when compiled-input?
+      (check-jvm-signature! (:root-entry signature-source)))
+    (check-jvm-signature!
+      (if (and compiled-input? (= :unknown (:execution signature)))
+        (assoc signature :execution (get-in signature-source [:root-entry :execution]))
+        signature))))
+
+
+(defn- run-surface
+  "Optional graph identities are configured by reference in the editor.
+   They may be absent, but are never accepted as JSON arguments."
+  [{:keys [routes] :as surface}]
+  (let [omitted (into #{} (keep (fn [[[name & more] {:keys [kind type required]}]]
+                                  (when (and (empty? more) (= :input-field kind) (false? required)
+                                             (= :fn-ref type (get-in surface [:root :type name])))
+                                    name))) routes)]
+    (if (seq omitted)
+      (-> surface
+          (update-in [:root :type] #(apply dissoc % omitted))
+          (update-in [:root :fields] #(filterv (comp not omitted :name) %))
+          (update :routes #(apply dissoc % (map vector omitted))))
+      surface)))
+
+
 (defn- prepare-run
   "Check the separate HTTP argument and result contracts of a compiled graph."
   [frozen {:keys [analysis invoke targets]}]
-  (let [surface (:public-input analysis)
+  (let [surface (run-surface (:public-input analysis))
         callable-allowed? (internal-callable-fields analysis)
         result-type (input/call-with-types
                       frozen
                       (fn []
                         (check-input-contract! (wire-values/argument-type surface))
                         (if-let [configured-return (configured-data-return analysis)]
-                          (do (run! #(check-jvm-signature! (:signature %)) (vals (:scopes analysis)))
+                          (do (check-data-execution! analysis)
                               configured-return)
                           (do (check-scopes! analysis callable-allowed?)
                               (values/contract (get-in analysis [:scopes [] :signature :return]))))))]
@@ -442,7 +493,7 @@
      :declared-effects (into #{} (mapcat #(get-in % [:signature :effects])) (vals (:scopes analysis)))
      :invoke (executor/named-input-closure
                (fn [args context]
-                 (project-result result-type (invoke args context)))
+                 (values/project-jvm result-type (invoke args context)))
                (mapv :name (get-in surface [:root :fields])))
      :surface surface
      :free-slots (free-slots surface)}))
@@ -790,15 +841,7 @@
   (let [{:keys [analysis targets invoke]} (checked-input ctx frozen root)
         surface (:public-input analysis)
         signatures (map :signature (vals (:scopes analysis)))]
-    ;; Passing a callable through a collection can leave aggregate execution
-    ;; unknown. This closed invocation has no caller-supplied callables. Check
-    ;; each implementation in the frozen graph, including callback bodies.
-    (doseq [{:keys [signature signature-source]} (vals (:scopes analysis))]
-      (let [native (:root-entry signature-source)]
-        (check-jvm-signature! native)
-        (check-jvm-signature! (if (= :unknown (:execution signature))
-                                (assoc signature :execution (:execution native))
-                                signature))))
+    (check-data-execution! analysis)
     {:surface surface :targets targets :free-slots (free-slots surface)
      :declared-effects (into #{} (mapcat :effects) signatures)
      :invoke (fn [args run-ctx]

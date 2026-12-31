@@ -180,6 +180,7 @@ async function editCopiedLiteral(page, copy, name, slot, value, position) {
   const saved = await writeInput(page, {action: 'edit', 'fn-id': owner,
     'binding-id': row['binding-id'], ...literal}, headers);
   assert.notEqual(saved['version-id'], row['version-id']);
+  return {...row, owner};
 }
 
 async function setValueConstraint(page, owner, spelling, expectedId) {
@@ -203,4 +204,14 @@ async function setValueConstraint(page, owner, spelling, expectedId) {
   return saved;
 }
 
-module.exports = {editCopiedLiteral, setValueConstraint, createLintPair, withInputChild, readInput, writeInput, withInputProbe, openInputs, submitInputDialog};
+async function deleteCopiedNamespaces(copy) {
+  const branch = copy.request['branch-id'];
+  assert.ok(branch, 'clean up on the branch that owns the copy');
+  for (const {id} of [...copy.manifest.namespaces].reverse()) {
+    const response = await nodeApi('DELETE', '/api/entities/ns/' + id, undefined, {'X-Graphden-Branch': branch});
+    await response.text();
+    assert.ok(response.ok || response.status === 404, 'receipt namespace cleanup HTTP ' + response.status);
+  }
+}
+
+module.exports = {deleteCopiedNamespaces, editCopiedLiteral, setValueConstraint, createLintPair, withInputChild, readInput, writeInput, withInputProbe, openInputs, submitInputDialog};

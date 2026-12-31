@@ -296,17 +296,28 @@ function openInputPolicyPopover(anchorEl, {fnId, isCurrent}, field) {
   const policy = view?.policies?.find(row => JSON.stringify(row.path) === JSON.stringify(path))?.policy || {};
   const boxes = {};
   let executionType;
+  let owner;
   openInlineEditPopover({
     anchorEl, ariaLabel: 'Constraints for ' + path.join('.'),
+    onClosed: () => { if (owner) window.gdCanvasBindingsGraph.disposeWithin(owner); },
     makeControl(host) {
-      for (const [key, caption] of [['required', 'Require this input'], ['terminal', 'Seal against descendants']]) {
+      owner = host;
+      const group = document.createElement('div');
+      group.className = 'seal-popover gd-passive-popover-flow';
+      host.appendChild(group);
+      for (const [key, caption] of [['terminal', 'Seal against descendants'], ['required', 'Require it here']]) {
         const label = document.createElement('label');
+        label.className = 'seal-popover-row';
         const box = document.createElement('input');
         box.type = 'checkbox';
         box.checked = policy[key] === true;
+        box.setAttribute('aria-label', caption);
         label.appendChild(box);
-        label.appendChild(document.createTextNode(caption));
-        host.insertBefore(label, host.firstChild);
+        const text = document.createElement('span');
+        text.className = 'seal-popover-label';
+        label.appendChild(text);
+        group.appendChild(label);
+        window.gdMountBindingBody(host, text, 'seal-checkbox', {key});
         boxes[key] = box;
       }
       const picker = document.createElement('select');

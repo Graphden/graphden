@@ -14,7 +14,7 @@
 // Exit code 0 = PASS, 1 = FAIL.
 
 const {chromium} = require('playwright');
-const {assert, newContext, api, getEntities} = require('./edit-test-helpers');
+const {assert, newContext, api, nodeApiJson} = require('./edit-test-helpers');
 
 
 const RUN_ID = '-' + process.pid + '-' + Date.now().toString(36);
@@ -23,9 +23,7 @@ const RENAMED = 'ns-edit-renamed' + RUN_ID;
 
 
 async function findNsId(page, name) {
-  // full-dump: enumerates ALL namespaces to find one by name — no fn root
-  // to scope by (a namespace is not a fn's subtree).
-  const ents = await getEntities(page);
+  const ents = await nodeApiJson('GET', '/api/graph/entities?scope=tree');
   return (ents.namespaces || []).find((n) => n.name === name)?.id || null;
 }
 
@@ -123,9 +121,7 @@ async function cleanup(page) {
         .some((h) => h.querySelector('.ns-label')?.textContent.trim() === name),
       RENAMED,
       {timeout: 25000});
-    // full-dump: checks a namespace's ABSENCE after delete by scanning the
-    // full namespace list — no surviving fn root to scope by.
-    const apiCheck = await getEntities(page);
+    const apiCheck = await nodeApiJson('GET', '/api/graph/entities?scope=tree');
     const stillThere = (apiCheck.namespaces || []).find(
       (n) => n.name === RENAMED);
     assert(!stillThere,

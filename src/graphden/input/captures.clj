@@ -27,15 +27,18 @@
   (loop [path use-path]
     (when (and (seq path) (not (contains? (:lexical-boundaries graph) path)))
       (let [parent (pop path)
-            candidate [[owner parent] field-path]
             node (get-in graph [:scopes parent])
-            dependency (get-in node [:bindings candidate])]
-        ;; This initializer cannot read the value it is still producing.
-        (if (and (descriptor/find-node (:configured-contract node) field-path)
-                 (not (and (= :value (get-in dependency [:reference :mode]))
-                           (= (peek path) (:binding-id dependency)))))
-          candidate
-          (recur parent))))))
+            source (when (descriptor/find-node (:configured-contract node) field-path)
+                     ;; Only a matching field can supply this use. Avoid hashing
+                     ;; the full ancestor address on every unsuccessful lookup.
+                     (let [candidate [[owner parent] field-path]
+                           dependency (get-in node [:bindings candidate])]
+                       ;; This initializer cannot read the value it is still producing.
+                       (when-not (and (= :value (get-in dependency [:reference :mode]))
+                                      (= (peek path) (:binding-id dependency)))
+                         candidate)))]
+        (or source
+            (recur parent))))))
 
 
 (defn- direct-routes

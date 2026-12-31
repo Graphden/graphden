@@ -118,9 +118,19 @@
                                   (-> command (dissoc :expected-version) (assoc :action action)))]
     (when (and expected-version (not= expected-state basis))
       (reject! :input/stale-preview "Refresh the structured input before editing"))
-    (when (= :edit action)
-      (invariant/offer-command-view! storage (vs/current-branch-id storage) binding-id ctx))
-    (check-detachable! storage row version)
+    (let [branch (vs/current-branch-id storage)]
+      (if (= :edit action)
+        (do
+          (invariant/offer-command-view! storage branch binding-id ctx)
+          (check-detachable! storage row version))
+        ;; Removal collected the postimage, without following the removed
+        ;; reference. Only the vacancy rehearsal can use this snapshot.
+        (when (= "ref" (:expression-kind row))
+          (invariant/with-edit-view
+            storage branch binding-id
+            (fn []
+              (invariant/offer-command-view! storage branch binding-id (assoc-in ctx [:bindings binding-id] row))
+              (check-detachable! storage row version))))))
     (let [patch (when (= action :edit) (replacement exec-ctx ctx row command path))]
       {:owner (get-in ctx [:fns fn-id]) :expected-state basis :expected-version version
        :prior-ref (:ref-fn-id row) :patch patch :proof (input-storage/binding-proof storage action (merge row patch) version)})))

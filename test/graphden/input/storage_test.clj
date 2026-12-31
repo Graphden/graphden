@@ -822,3 +822,28 @@
       (sp/create-entity v :fn {:name "child" :parent-ids [owner] :input-type-fn-id input})
       (is (nil? (check! {:value "after"})))
       (is (= 2 @reads)))))
+
+
+(deftest removing-a-reference-checks-the-remaining-closure-without-reading-the-detached-target
+  (with-storage [base (base-storage)]
+    (let [v (vs/wrap-with-versioning base)
+          {:keys [owner user name input]} (seed! v)
+          target (sp/create-entity v :fn {:name "detached" :input-type-fn-id input})
+          edge (sp/create-entity v :input-binding
+                                 {:fn-id owner :scope-path [] :target-path [user name]
+                                  :expression-kind "ref" :ref-fn-id (:id target)})
+          id (:id edge)
+          branch (vs/current-branch-id v)
+          vacant (assoc edge :expression-kind nil :ref-fn-id nil)]
+      (with-redefs [input-storage/read-view (fn [& _] (throw (AssertionError. "Unexpected branch scan")))]
+        (input-edit/with-binding-transaction!
+          v
+          (fn [storage]
+            (let [ctx (input-view/collect-for-removal storage owner id (tenancy/browser-source-policy storage))]
+              (is (not (contains? (:fns ctx) (:id target))))
+              (is (= id (get-in ctx [:detached-binding :id])))
+              (input-storage/with-edit-view
+                storage branch id
+                (fn []
+                  (input-storage/offer-command-view! storage branch id (assoc-in ctx [:bindings id] (:detached-binding ctx)))
+                  (is (nil? (input-storage/check-collisions! (vs/unwrap storage) branch :input-binding [vacant]))))))))))))

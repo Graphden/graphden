@@ -19,7 +19,8 @@
     [graphden.types.check :as tcheck]
     [graphden.types.check.literals :as types-lit]
     [graphden.types.core :as types]
-    [graphden.types.core.execution :as execution]))
+    [graphden.types.core.execution :as execution]
+    [graphden.types.nominal :as nominal]))
 
 
 (defbase json-to-type-fn
@@ -30,7 +31,10 @@
    re-keywordized. Atomic wrapper over `types-api/json->type` —
    single recursive deserializer, no admin-extensible composition."
   [json]
-  (types-api/json->type json))
+  ;; A bare symbol is outside the graph's type-expression domain. Carry
+  ;; its explicit variable tag across graph inputs and response records.
+  (let [decoded (types-api/json->type json)]
+    (if (types/type-var? decoded) (nominal/encode-variables decoded) decoded)))
 
 
 (defbase to-set-fn
@@ -50,7 +54,10 @@
    union / record / fn-shape recursion) is §3.3 invariant logic
    that lives in `types/core`."
   [expected candidate]
-  (types/subtype? candidate expected))
+  ;; As in a polymorphic return position, an unconstrained expected
+  ;; variable accepts any return. A candidate variable is not a wildcard.
+  (types/subtype? (or (nominal/variable-symbol candidate) candidate)
+                  (if (nominal/variable-symbol expected) :any expected)))
 
 
 (defbase fn-type?-fn

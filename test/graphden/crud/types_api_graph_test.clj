@@ -112,6 +112,15 @@
       (is (vector? (:candidates result))))))
 
 
+(deftest candidates-for-a-free-input-variable
+  (let [expected ["graphden.input/value-variable" (str "element$" (random-uuid))]
+        result (post-via :types-candidates-handler {:expected expected})]
+    (is (true? (:ok result)))
+    (is (= expected (:expected result)))
+    (is (pos? (:count result)))
+    (is (vector? (:candidates result)))))
+
+
 (deftest types-candidates-missing-expected-returns-validation-error-test
   (testing "POST /api/types/candidates {} → {:ok false :error 'Request body must include expected'}"
     (let [result (post-via :types-candidates-handler {})]

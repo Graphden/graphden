@@ -116,11 +116,6 @@ function structuredJsonType(type) {
   return shape === 'sequence' ? ['list', 'any'] : shape;
 }
 
-function structuredSetShape(type) {
-  const shape = structuredJsonType(type);
-  return Array.isArray(shape) && shape[0] === 'set';
-}
-
 function structuredCollectionHint(type, tagged, setShape) {
   if (tagged) return setShape ? '["set", []]' : '["vector", []]';
   const shape = structuredJsonType(type);

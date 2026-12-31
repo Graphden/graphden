@@ -157,6 +157,11 @@ function structuredNullOption(host, control, checked, path) {
   return option;
 }
 
+function structuredSetShape(type) {
+  const shape = structuredJsonType(type);
+  return Array.isArray(shape) && shape[0] === 'set';
+}
+
 function structuredRunLeaf(field, host, path) {
   const modes = field['scalar-input-modes'];
   const type = dereferenceType(field.type);

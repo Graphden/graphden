@@ -205,18 +205,24 @@ const PROBE_FN = 'app.server/web-server';
     // Phase D — hover lights the bundle, and clears.
     // ===================================================================
     const hover = await page.evaluate(() => {
-      // `gv.nodes()` takes no selector — use the dedicated fn-node filter so
-      // this doesn't silently grab whatever node is first in insertion order.
-      const rootId = gv.fnNodes()[0].id();
-      gv.highlightEdgesFrom(rootId);
-      const lit = document.querySelectorAll('#edge-lines path.edge-hovered').length;
-      gv.clearEdgeHighlight();
-      const cleared = document.querySelectorAll('#edge-lines path.edge-hovered').length;
-      return {lit, cleared, total: document.querySelectorAll('#edge-lines path').length};
+      // A reference can introduce another function with its own inputs.
+      // Compare exact edge identities for each card, including leaves.
+      const edges = Array.from(gv.edges());
+      const bundles = [];
+      for (const card of gv.fnNodes()) {
+        const expected = edges.filter(edge => edge.source()?.id() === card.id()).map(edge => edge.id()).sort();
+        gv.highlightEdgesFrom(card.id());
+        const lit = Array.from(document.querySelectorAll('#edge-lines path.edge-hovered'), path => path.dataset.edgeId).sort();
+        bundles.push({expected, lit});
+        gv.clearEdgeHighlight();
+      }
+      return {bundles, cleared: document.querySelectorAll('#edge-lines path.edge-hovered').length};
     });
-    assert(hover.lit === hover.total,
-           'hovering the root fn lights its whole outgoing bundle: '
-           + hover.lit + '/' + hover.total);
+    assert(hover.bundles.some(bundle => bundle.expected.length), 'at least one card has outgoing edges');
+    for (const {expected, lit} of hover.bundles) {
+      assert(JSON.stringify(lit) === JSON.stringify(expected),
+             'hover only lights this card’s outgoing edges: ' + lit.length + '/' + expected.length);
+    }
     assert(hover.cleared === 0, 'and the highlight clears');
 
     assert(pageErrors.length === 0, 'no page errors: ' + JSON.stringify(pageErrors));

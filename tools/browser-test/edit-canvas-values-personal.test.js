@@ -202,6 +202,10 @@ const {observeRootServerCalls, withoutRecoveredServerErrors, withoutRecoveredRoo
     await popover.waitFor({state: 'detached'});
     assert(await page.evaluate(() => valuesLiveProof.native.isConnected), 'cancel keeps the original edit control');
     phase = 'native-drag';
+    // Escape dismissed the editor only. Close its parent input panel before
+    // dragging the card underneath it, then reopen it for the live undo.
+    await page.keyboard.press('Escape');
+    await page.locator('.type-inline-host[data-structured-inputs]:visible').first().waitFor({state: 'hidden'});
     await reachable(card.locator('.drag-handle'));
     const handle = await page.evaluateHandle(() => valuesLiveProof.card.querySelector('.drag-handle'));
     const dragBox = await handle.asElement().boundingBox();
@@ -226,6 +230,8 @@ const {observeRootServerCalls, withoutRecoveredServerErrors, withoutRecoveredRoo
     if (process.env.GRAPHDEN_CANVAS_SCREENSHOT)
       await page.screenshot({path: process.env.GRAPHDEN_CANVAS_SCREENSHOT, fullPage: false});
     phase = 'builtin-shrink';
+    await openInputs(page, probe.id);
+    await label.waitFor();
     const restoreSequence = sequence;
     const undone = await undoConfiguration(page, activation);
     assert(undone.ok, 'original preference restored before measuring builtin shrink');

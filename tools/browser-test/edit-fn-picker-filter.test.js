@@ -1,3 +1,4 @@
+const {openInputs, readInput} = require('./structured-input-helpers');
 // Type-aware fn-picker — when opened from a slot with a known
 // expected type, compatible candidates float to the top with a green
 // ✓ glyph; incompatible ones get the dimmed `effects-chip-incompat`
@@ -7,7 +8,7 @@
 // Exit code 0 = PASS, 1 = FAIL.
 
 const {chromium} = require('playwright');
-const {assert, newContext, api, getEntities, synthArgs, deleteFnByName} =
+const {assert, newContext, api, getEntities, deleteFnByName} =
   require('./edit-test-helpers');
 
 const TEST_NAME = 'test-fn-picker-filter';
@@ -24,63 +25,17 @@ const TEST_NAME = 'test-fn-picker-filter';
     // what drives the picker's expectedType filter.
     const ents = await getEntities(page, 'str-len');
     const strLen = ents.fns.find(f => f.name === 'str-len');
-    const stringArg = synthArgs(ents).find(
-      a => a['fn-id'] === strLen.id && a.name === 'string' && !a['source-id']);
-    assert(strLen && stringArg, ':str-len.string baseline resolved');
+    assert(strLen, 'str-len baseline resolved');
     await api(page, 'POST', '/api/entities/fn',
               'name=' + TEST_NAME + '&parent-ids=' + strLen.id);
     const fn = (await getEntities(page, TEST_NAME)).fns.find(f => f.name === TEST_NAME);
     assert(fn, 'test fn created');
-    // In the slot/binding model the inherited :string slot shows up
-    // automatically as a free placeholder (no own binding needed —
-    // synth-args produces an anchor row for the (fn, slot) pair on
-    // every inheriting child). The legacy "POST inheriting arg"
-    // step the old test had here is gone.
-
-    await page.goto((process.env.GRAPHDEN_URL || 'http://localhost:9002')+'/#' + TEST_NAME);
-    // Wait for cytoscape and the unset-placeholder overlay (which
-    // is what the next step actually targets).
-    await page.waitForFunction(
-      () => graphReady()
-            && !graph.animating
-            && Array.from(document.querySelectorAll('.node-overlay'))
-                 .some((el) => /^unset-/.test(el.getAttribute('data-node-id') || '')),
-      null,
-      {timeout: 20000, polling: 100});
-
-    // Find the unset-placeholder overlay (data-node-id starts with
-    // "unset-"). The click handler now sits on a `.placeholder-binder`
-    // BUTTON child (the overlay wrapper has pointer-events:none so
-    // clicks pass through cytoscape's drag handler), so target the
-    // button directly — clicking the wrapper does nothing.
-    const opened = await page.evaluate(() => {
-      const placeholder = Array.from(document.querySelectorAll('.node-overlay'))
-        .find(el => /^unset-/.test(el.getAttribute('data-node-id') || ''));
-      if (!placeholder) return {error: 'no placeholder overlay'};
-      const btn = placeholder.querySelector('.placeholder-binder')
-                 || placeholder.querySelector('button');
-      if (!btn) return {error: 'no .placeholder-binder button'};
-      btn.click();
-      return {clicked: true};
-    });
-    assert(!opened.error, opened.error || 'placeholder clicked');
-    // Chooser popover renders synchronously after the click.
-    await page.waitForFunction(
-      () => !!document.querySelector('.free-arg-bind-chooser'),
-      null,
-      {timeout: 5000, polling: 50});
-
-    // The chooser popover offers "Bind literal" / "Bind fn-ref".
-    // Pick fn-ref to reach the picker.
-    const refClicked = await page.evaluate(() => {
-      const btn = Array.from(document.querySelectorAll(
-        '.free-arg-bind-chooser button'))
-        .find(b => /Bind fn-ref/.test(b.textContent || ''));
-      if (!btn) return {error: 'no Bind fn-ref button'};
-      btn.click();
-      return {clicked: true};
-    });
-    assert(!refClicked.error, refClicked.error || 'fn-ref button clicked');
+    const input = await readInput(page, fn.id);
+    assert(input.fields.some(field => field.name === 'string' && field.type === 'text'), 'free text input');
+    await page.goto(require('./edit-test-helpers').BASE + '/#fn:' + fn.id);
+    await openInputs(page, fn.id);
+    await page.getByRole('button', {name: 'Bind string', exact: true}).click();
+    await page.getByRole('button', {name: 'Choose function', exact: true}).click();
     // fn-picker mounts after the click. The type-compatible candidate set
     // arrives from the server (/api/types/candidates); until it lands no
     // row wears a verdict — wait for the loaded marker, not for any row.

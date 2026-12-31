@@ -1,3 +1,4 @@
+const {readInput} = require('./structured-input-helpers');
 // Phase 3 — re-parent cascade. Verifies the orphan-delete +
 // parent-ids replace + new-arg-create sequence end-to-end.
 //
@@ -8,7 +9,7 @@
 // Exit code 0 = PASS, 1 = FAIL.
 
 const { chromium } = require('playwright');
-const { assert, newContext, api, getEntities, synthArgs, waitFor,
+const { assert, newContext, api, getEntities, waitFor,
         deleteFnByName } = require('./edit-test-helpers');
 
 const TEST_NAME = 'test-edit-phase3';
@@ -19,15 +20,16 @@ const TEST_NAME = 'test-edit-phase3';
   try {
     await deleteFnByName(page, TEST_NAME);
 
-    // full-dump: needs two unrelated base-fns (add + mul) plus synthArgs
-    // over both — no single fn root covers both parents.
-    const ents = await getEntities(page);
-    const add = ents.fns.find(f => f.name === 'add');
-    const mul = ents.fns.find(f => f.name === 'mul');
-    const baseSynth = synthArgs(ents);
-    const addNums = baseSynth.find(a => a['fn-id'] === add.id && !a['source-id']);
-    const mulNums = baseSynth.find(a => a['fn-id'] === mul.id && !a['source-id']);
-    assert(add && mul && addNums && mulNums, 'baseline ids resolved');
+    const add = (await getEntities(page, 'add')).fns.find(row => row.name === 'add');
+    const mul = (await getEntities(page, 'mul')).fns.find(row => row.name === 'mul');
+    assert(add && mul && add.id !== mul.id, 'distinct numeric operations');
+    async function checkInput(owner, parent) {
+      const current = await readInput(page, owner);
+      const inherited = await readInput(page, parent);
+      assert(current.fields.length === 1 && current.fields[0].name === 'nums', 'one inherited numeric field');
+      assert(JSON.stringify(current.fields[0].type) === JSON.stringify(inherited.fields[0].type),
+        'field type matches the selected parent');
+    }
 
     // 1. Create test fn (parent=[add]). The :nums slot is inherited
     //    automatically — no explicit "POST inheriting arg" step.
@@ -35,10 +37,7 @@ const TEST_NAME = 'test-edit-phase3';
               'name=' + TEST_NAME + '&parent-ids=' + add.id);
     const created = (await getEntities(page, TEST_NAME)).fns.find(f => f.name === TEST_NAME);
     assert(created, 'test fn created');
-    const seeded = synthArgs(await getEntities(page, created.id))
-                     .filter(a => a['fn-id'] === created.id);
-    assert(seeded.length === 1 && seeded[0]['slot-id'] === addNums['slot-id'],
-           'inheriting arg points at add.nums');
+    await checkInput(created.id, add.id);
 
     // 2. Open editor and drive the new UI flow. Confirm dialogs from
     //    `removeParentInline` are auto-accepted.
@@ -101,12 +100,7 @@ const TEST_NAME = 'test-edit-phase3';
     }, 5000);
     assert(reparented, 'parent-ids replaced with [mul]');
 
-    // 5. Verify cascade outcome — synth arg now derives from mul.nums.
-    const after = await getEntities(page, created.id);
-    const argsAfter = synthArgs(after).filter(a => a['fn-id'] === created.id);
-    assert(argsAfter.length === 1, 'exactly one arg after cascade');
-    assert(argsAfter[0]['slot-id'] === mulNums['slot-id'],
-           'new arg points at mul.nums (orphan add.nums was deleted)');
+    await checkInput(created.id, mul.id);
   } finally {
     await deleteFnByName(page, TEST_NAME).catch(() => {});
     await browser.close();

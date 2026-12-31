@@ -2136,3 +2136,15 @@
   [t name-variable]
   (binding [*fresh-variable-name* name-variable]
     (freshen t)))
+
+
+(defn literal-input-target
+  "An empty list or set does not constrain a sibling input's element
+   variable. Without a sibling, retain bottom for return type inference."
+  [expected actual sibling-types]
+  (if (and (element-collection? actual) (= :never (second actual))
+           (element-collection? expected) (= (first actual) (first expected))
+           (type-var? (second expected))
+           (some (fn [t] (type-any? #(= (second expected) %) t)) (sibling-types)))
+    actual
+    expected))

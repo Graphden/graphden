@@ -673,11 +673,6 @@
   [{:keys [address expected actual expression substitution outer-parameter-binder]}]
   (cond
     (nil? actual) {:status :deferred :reason :missing-actual-type :substitution substitution}
-    ;; An empty collection satisfies any element contract of the same
-    ;; kind. It supplies no witness for a variable shared by other fields.
-    (and (types/element-collection? actual) (= :never (second actual))
-         (types/element-collection? expected) (= (first actual) (first expected)))
-    {:status :checked :substitution (or substitution {})}
     (or (and (= :projection (:kind expression)) (validator/record-union-arm? expected actual))
         (and (= :projected-reference (:kind expression)) (validator/projected-record-read? expected actual)))
     {:status :deferred :reason :runtime-type-obligation :substitution (or substitution {})}
@@ -2623,8 +2618,12 @@
                          [(mapv bindings-info [:a :b]) (mapv bindings-info [:b :a])]))]
     (reduce-kv
       (fn [{:keys [substitution] :as result} argument info]
-        (let [proof (check-input-binding
-                      {:address (:address info) :expected (get-in root-entry [:args argument])
+        (let [expected (get-in root-entry [:args argument])
+              target (if (:value-present info)
+                       (types/literal-input-target expected (:type info) #(vals (dissoc (:args root-entry) argument)))
+                       expected)
+              proof (check-input-binding
+                      {:address (:address info) :expected target
                        :actual (:type info) :substitution substitution
                        :outer-parameter-binder (:outer-parameter-binder info)
                        :expression (cond

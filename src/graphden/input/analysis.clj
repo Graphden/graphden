@@ -87,7 +87,8 @@
                          (not (callback-map/local-query-reader? ctx scope row)))
                 (lexical-value-owner ctx scope row))]
     (cond-> {:address [scope path] :binding-id (:id row) :origin-fn-id (:origin-fn-id row)
-             :expression expression :dispatch-type expected :expected-type expected :reference dispatch}
+             :expression expression :dispatch-type expected :reference dispatch
+             :expected-type (checking/literal-target contract path expected dispatch)}
       host-selector? (assoc :host-selector? true)
       (:scoped-fallback? selection) (assoc :callback-selector? true)
       owner (assoc :lexical-value-owner owner))))

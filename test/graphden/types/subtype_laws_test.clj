@@ -158,16 +158,17 @@
     (is (t/unified? (t/unify {:a :int} [:map :keyword :int])))))
 
 
-(deftest empty-collections-do-not-pin-shared-element-variables
-  (doseq [kind [:list :set]]
-    (let [bind (fn [subst expected actual]
-                 (check/check-input-binding {:expected expected :actual actual :substitution subst}))
-          empty-field #(bind % [kind 'a] [kind :never])]
-      (is (= {:status :checked :substitution {}} (empty-field {})))
+(deftest empty-literals-do-not-pin-another-argument-during-signature-inference
+  (doseq [[kind value] [[:list []] [:set #{}]]]
+    (let [collection {:type [kind :never] :value-present true :value value}
+          signature {:args {:items [kind 'a] :item 'a}}
+          solve (fn [arguments]
+                  (:substitution (#'check/check-signature-arguments signature arguments)))]
+      (is (= {} (solve {:items collection :item {:type 'a}})))
       (doseq [element [:int :text :bool]]
-        (let [item #(bind % 'a element)
-              bound {'a element}]
-          (is (= bound
-                 (:substitution (item (:substitution (empty-field {}))))
-                 (:substitution (empty-field (:substitution (item {}))))))))))
-  (is (= {'a :never} (t/unify 'a :never {}))))
+        (is (= {'a element}
+               (solve (array-map :items collection :item {:type element}))
+               (solve (array-map :item {:type element} :items collection)))))
+      (is (= {'a :never}
+             (:substitution (#'check/check-signature-arguments
+                             {:args {:items [kind 'a]}} {:items collection})))))))

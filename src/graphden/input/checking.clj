@@ -14,6 +14,18 @@
     [graphden.types.core.execution :as execution]))
 
 
+(defn literal-target
+  "An empty literal proves its collection kind but supplies no element
+   evidence for another field. Keep the declared dispatch type intact."
+  [contract path expected reference]
+  (if (= :literal (:mode reference))
+    (types/literal-input-target expected (:actual-type reference)
+                                #(for [{:keys [id type]} (:fields (descriptor/node-at contract (pop path)))
+                                       :when (not= id (last path))]
+                                   type))
+    expected))
+
+
 (defn check-entry
   [check-expression substitution {:keys [address expression expected-type reference guarded-read-type asserted-read-type
                                          literal-result-type selected-read-type dictionary-read-type outer-parameter-binder
@@ -354,7 +366,8 @@
                       (mapcat (fn [[_ node]]
                                 (map (fn [[address entry]]
                                        (let [field (descriptor/node-at (:configured-contract node) (second address))
-                                             domain (:type field)
+                                             domain (literal-target (:configured-contract node) (second address)
+                                                                    (:type field) (:reference entry))
                                              narrowed (when (= :projection (get-in entry [:reference :mode]))
                                                         (let [resolved (types/resolve initial domain)]
                                                           (when (conditional/projected-read? graph address resolved)

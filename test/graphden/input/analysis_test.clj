@@ -3,6 +3,7 @@
     [clojure.test :refer [deftest is]]
     [graphden.input.analysis :as analysis]
     [graphden.input.archived-alias-reads :as alias-reads]
+    [graphden.input.checking :as checking]
     [graphden.input.context :as context]
     [graphden.packages.records.ids :as ids]))
 
@@ -137,3 +138,18 @@
     (doseq [changed [(assoc row :origin-fn-id edge) (assoc row :scope-path [edge])
                      (assoc row :projection-scope-path [edge]) (assoc row :expression-kind "value")]]
       (is (= changed (nested ctx contract changed))))))
+
+
+(deftest empty-literals-leave-shared-element-variables-open
+  (doseq [kind [:list :set]]
+    (let [id (random-uuid)
+          generic [kind 'a]
+          empty-type [kind :never]
+          target (fn [sibling mode]
+                   (checking/literal-target
+                     {:fields [{:id id :type generic} {:id (random-uuid) :type sibling}]}
+                     [id] generic {:mode mode :actual-type empty-type}))]
+      (is (= empty-type (target 'a :literal)))
+      (is (= empty-type (target [:list 'a] :literal)))
+      (is (= generic (target 'b :literal)))
+      (is (= generic (target 'a :value))))))

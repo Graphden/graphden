@@ -235,3 +235,17 @@
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Bare-route handlers"
           (validate-routes! {:fn-defs declarations})))
     (is (nil? (validate-routes! {:fn-defs (assoc-in declarations [0 :bind :key] [:value "other"])})))))
+
+
+(deftest graph-declarations-require-unambiguous-source-context
+  (let [definition {:namespace "example" :name :copy :parent :core.logic/const :input {} :bind {}}]
+    (doseq [bad [definition (assoc definition :input-format 1)
+                 (assoc definition :source-namespace "origin" :input-format 2)]
+            operation [sync/preflight-graph-bundle! sync/sync-graph-bundle!]]
+      (is (= :validation-error/graph-declaration
+             (try (operation nil [bad] nil)
+                  (catch clojure.lang.ExceptionInfo e (:type (ex-data e)))))))
+    (doseq [valid [(assoc definition :input-format 2)
+                   (assoc definition :source-namespace "origin")
+                   (dissoc definition :input)]]
+      (is (#'sync/structured-graph? [valid])))))

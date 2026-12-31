@@ -446,6 +446,15 @@
                                                  (or (nil? (:namespace %)) (string? (:namespace %)))) fn-defs))
     (throw (ex-info "Graph import requires a vector of named definitions"
                     {:type :package-error/input-format :code :invalid-graph-bundle})))
+  ;; A module declaration needs its source namespace for relocation. Without
+  ;; that context it cannot be interpreted as a direct child with a :bind.
+  (doseq [{:keys [source-namespace input-format] :as entry} fn-defs
+          :when (contains? entry :input)]
+    (when-not (if (contains? entry :source-namespace)
+                (and (string? source-namespace) (not (contains? entry :input-format)))
+                (= 2 input-format))
+      (throw (ex-info "Include :source-namespace for a module copy or :input-format 2 for a registry declaration."
+                      {:type :validation-error/graph-declaration :code :missing-declaration-context}))))
   (if (some structured-bundle/structured-definition? fn-defs)
     true
     (do (require-types! fn-defs) false)))

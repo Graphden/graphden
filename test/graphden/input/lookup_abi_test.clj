@@ -4,6 +4,7 @@
     [graphden.input.ir :as ir]
     [graphden.input.lookup-abi :as lookup]
     [graphden.input.mapped-sequence :as mapped]
+    [graphden.input.surface :as surface]
     [graphden.input.variables :as variables]
     [graphden.packages.records.ids :as ids]
     [graphden.types.validator :as validator]))
@@ -767,3 +768,17 @@
     (is (nil? (lookup/positional-result graph scope source [:union :int :null])))
     (is (nil? (lookup/positional-result graph scope (assoc-in source [:root-entry :effects] #{:db})
                                         [:union :text :null])))))
+
+
+(deftest lookup-evidence-follows-the-current-edge-at-the-indexed-offset
+  (let [address [[(random-uuid) []] [(random-uuid)]]
+        child [(ffirst address) [(random-uuid)]]
+        id (random-uuid)
+        edge {:from address :to child :mode :value :target-fn-id id}
+        graph {:dependencies [{} edge] ::surface/dependency-indices {address 1}}
+        valid? #(#'lookup/value-edge? % address child id)]
+    (is (valid? graph))
+    (is (valid? (dissoc graph ::surface/dependency-indices)))
+    (doseq [patch [{:mode :identity} {:from nil} {:to nil} {:target-fn-id (random-uuid)}]]
+      (is (not (valid? (update-in graph [:dependencies 1] merge patch)))))
+    (is (not (valid? (assoc-in graph [::surface/dependency-indices address] 0))))))

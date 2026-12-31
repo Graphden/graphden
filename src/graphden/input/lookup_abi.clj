@@ -5,6 +5,7 @@
     [graphden.input.descriptor :as descriptor]
     [graphden.input.list-read-domain :as domain]
     [graphden.input.map-entry-abi :as map-entry]
+    [graphden.input.surface :as surface]
     [graphden.input.variables :as variables]
     [graphden.input.zipmap-abi :as zipmap-abi]
     [graphden.packages.records.ids :as ids]
@@ -80,14 +81,24 @@
             actual))))))
 
 
+(defn- value-edge?
+  "Inference keeps offsets stable while it updates dependency modes."
+  [{:keys [dependencies] ::surface/keys [dependency-indices]} address child id]
+  (let [matches? (fn [edge]
+                   (and (= address (:from edge)) (= child (:to edge))
+                        (= :value (:mode edge)) (= id (:target-fn-id edge))))]
+    (if dependency-indices
+      (matches? (get dependencies (get dependency-indices address)))
+      (some matches? dependencies))))
+
+
 (defn- value-child
   [analysis [[root path] :as address] {:keys [binding-id reference expression]}]
   (when (and (uuid? binding-id) (= :value (:mode reference)) (= :ref (:kind expression)))
     (let [child (conj path binding-id)
           id (:fn-id expression)]
       (when (and (uuid? id) (= id (get-in analysis [:scopes child :fn-id]))
-                 (some #(= [address [root child] :value id]
-                           (mapv % [:from :to :mode :target-fn-id])) (:dependencies analysis)))
+                 (value-edge? analysis address [root child] id))
         [root child]))))
 
 
@@ -238,8 +249,7 @@
           {:keys [coll key default]} (get-in node [:signature :resolved-bindings])
           id (when (= :key (:lookup-mode entry)) (:fn-id entry))]
       (when (and (= {:kind :ref :fn-id (:fn-id node)} (:expression binding))
-                 (some #(= [address [root child] :value (:fn-id node)]
-                           (mapv % [:from :to :mode :target-fn-id])) (:dependencies analysis))
+                 (value-edge? analysis address [root child] (:fn-id node))
                  (collection-argument entry 'a)
                  (domain/native-source? source id (:args entry) :any #{})
                  (every? :value-present [coll key default])

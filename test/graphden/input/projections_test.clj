@@ -311,3 +311,12 @@
     (is (= contract (demand [parent first-id])))
     (is (= expected (demand [parent first-id] [parent second-id] [parent])))
     (is (= expected (demand [parent] [parent second-id] [parent first-id])))))
+
+
+(deftest dependency-order-is-stable-for-shared-leaves-and-detects-cycles
+  (let [root [(random-uuid) []]
+        [a b c d] (sort-by context/address-sort-key (repeatedly 4 #(vector root [(random-uuid)])))
+        edges (array-map c [d] b [d] a [c b])]
+    (is (= [d b c a] (projections/value-order edges)))
+    (is (= [d b c a] (projections/value-order (assoc edges a [b c]))))
+    (is (thrown? clojure.lang.ExceptionInfo (projections/value-order (assoc edges d [a]))))))

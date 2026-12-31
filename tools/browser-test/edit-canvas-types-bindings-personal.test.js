@@ -2,7 +2,8 @@
 // receipts, original native owners, and bounded source-generation evidence.
 const {componentsForRequest, decode: decodeComponentPlanReplies} = require('./component-plan-replies');
 const {chromium} = require('playwright');
-const {assert, newContext, api, nodeApi, BASE, waitForServerHealthy, getEntities, synthArgs} = require('./edit-test-helpers');
+const {assert, newContext, api, nodeApi, BASE, waitForServerHealthy, getEntities} = require('./edit-test-helpers');
+const {editCopiedLiteral} = require('./structured-input-helpers');
 const {undoConfiguration} = require('./configuration-undo-test-helpers');
 const {savePresentationAudit} = require('./canvas-presentation-audit');
 const {unexpectedSelectiveCopyErrors} = require('./selective-copy-errors');
@@ -60,18 +61,7 @@ const {captureLoadedUIComponents, waitForLoadedUIComponents, drainUIPlanReplies}
     await drainUIPlanReplies(requests, plans, pending);
     await serverCalls.settle();
   }
-  async function editLiteral(copy, name, slot, value, position) {
-    const fn = copy.manifest.functions.find(row => row.name === name);
-    assert(fn, 'exact owned source helper ' + name);
-    const entities = await getEntities(page, fn.id);
-    const arg = synthArgs(entities).find(row => row['fn-id'] === fn.id && row.name === slot);
-    assert(arg?.['binding-id'], 'exact owned source binding ' + slot);
-    const item = position === undefined ? null : entities['list-items'].find(row => row['binding-id'] === arg['binding-id'] && row.position === position);
-    assert(position === undefined || item, 'exact literal sequence owner');
-    const result = await api(page, 'PUT', '/api/entities/' + (item ? 'binding-list-item/' + item.id : 'binding/' + arg['binding-id']),
-      'value=' + encodeURIComponent(JSON.stringify(value)));
-    assert(result.ok || result.status === 200, 'ordinary source edit saved');
-  }
+  const editLiteral = (copy, ...args) => editCopiedLiteral(page, copy, ...args);
   async function createCopy(component, owner) {
     const preview = await api(page, 'POST', '/api/ui/components/create/preview', {owner, 'namespace-id': null, component});
     assert(preview.ok && preview.manifest.component === component, 'exact component preview ' + component);

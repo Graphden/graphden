@@ -2,7 +2,8 @@
 // cleanup, retained native controls and measured desktop/coarse geometry.
 const {componentsForRequest, decode: decodeComponentPlanReplies} = require('./component-plan-replies');
 const {chromium} = require('playwright');
-const {assert, newContext, api, BASE, waitForServerHealthy, getEntities, synthArgs} = require('./edit-test-helpers');
+const {assert, newContext, api, BASE, waitForServerHealthy, getEntities} = require('./edit-test-helpers');
+const {editCopiedLiteral} = require('./structured-input-helpers');
 const {undoConfiguration} = require('./configuration-undo-test-helpers');
 const {unexpectedSelectiveCopyErrors} = require('./selective-copy-errors');
 const {observeRootServerCalls, withoutRecoveredServerErrors, rootServerDiagnostic} = require('./root-server-call-test-helpers');
@@ -53,18 +54,7 @@ const {observeUIPlanLoads, captureLoadedUIComponents, waitForLoadedUIComponents,
           code: item.body?.code, selectionId: item.body?.['selection-id'], retryable: item.body?.retryable === true});
     })());
   });
-  async function editLiteral(copy, name, slot, value, position) {
-    const fn = copy.manifest.functions.find(row => row.name === name);
-    assert(fn, 'exact copied helper ' + name);
-    const entities = await getEntities(page, fn.id);
-    const arg = synthArgs(entities).find(row => row['fn-id'] === fn.id && row.name === slot);
-    assert(arg?.['binding-id'], 'own literal binding ' + slot);
-    const item = position === undefined ? null : entities['list-items'].find(row => row['binding-id'] === arg['binding-id'] && row.position === position);
-    assert(position === undefined || item, 'exact literal list item');
-    const result = await api(page, 'PUT', '/api/entities/' + (item ? 'binding-list-item/' + item.id : 'binding/' + arg['binding-id']),
-      'value=' + encodeURIComponent(JSON.stringify(value)));
-    assert(result.ok || result.status === 200, 'ordinary source edit saved');
-  }
+  const editLiteral = (copy, ...args) => editCopiedLiteral(page, copy, ...args);
   async function settleComponents(snapshot) {
     await waitForLoadedUIComponents(page, snapshot);
     await planLoads.flush();

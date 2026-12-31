@@ -147,6 +147,37 @@ async function createLintPair(page, names) {
   return pair;
 }
 
+// A copied list is a reference to a constructor with its own inputs.
+// Read the exact versioned field at each step before writing the literal.
+async function editCopiedLiteral(page, copy, name, slot, value, position) {
+  const matches = copy.manifest.functions.filter(row => row.name === name);
+  assert.equal(matches.length, 1, 'unique helper in the copy receipt: ' + name);
+  assert.ok(copy.request['branch-id'], 'the copy receipt identifies its branch');
+  const headers = {'X-Graphden-Branch': copy.request['branch-id']};
+  const field = async (id, key) => {
+    const input = await readInput(page, id, headers);
+    const rows = input.occupied.filter(row => row.path.length === 1 && row.path[0] === key);
+    assert.equal(rows.length, 1, 'single occupied input ' + key);
+    return rows[0];
+  };
+  let owner = matches[0].id;
+  let row = await field(owner, slot);
+  if (position !== undefined) {
+    owner = row['edit-ref']?.id;
+    assert.ok(owner, 'list constructor reference is visible');
+    row = await field(owner, 'item-' + position);
+  }
+  assert.ok(Object.hasOwn(row, 'edit-value'), 'target is a readable literal');
+  const literal = row['edit-value-format'] === 'tagged'
+    ? {'value-format': 'tagged', value: await page.evaluate(record => {
+      const api = window.GraphdenBrowser;
+      return api.encode(new Map(Object.entries(record).map(([k, v]) => [api.keyword(k), v])));
+    }, value)} : {value};
+  const saved = await writeInput(page, {action: 'edit', 'fn-id': owner,
+    'binding-id': row['binding-id'], ...literal}, headers);
+  assert.notEqual(saved['version-id'], row['version-id']);
+}
+
 async function setValueConstraint(page, owner, spelling, expectedId) {
   const button = page.getByRole('button', {name: 'Constraints value', exact: true});
   await button.press('Enter');
@@ -168,4 +199,4 @@ async function setValueConstraint(page, owner, spelling, expectedId) {
   return saved;
 }
 
-module.exports = {setValueConstraint, createLintPair, withInputChild, readInput, writeInput, withInputProbe, openInputs, submitInputDialog};
+module.exports = {editCopiedLiteral, setValueConstraint, createLintPair, withInputChild, readInput, writeInput, withInputProbe, openInputs, submitInputDialog};

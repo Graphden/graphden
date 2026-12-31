@@ -7,7 +7,7 @@ Loading, graph-backed controls, actions, forms, and preferences.
 
 after: web, layout
 
-[[file:index.org][index]] · ~232 min
+[[file:index.org][index]] · ~233 min
 
 * 1. initGraph
 :PROPERTIES:
@@ -422,13 +422,13 @@ The current root card opens the server's remaining input projection in the exist
 :PROPERTIES:
 :CUSTOM_ID: editor/openStructuredInputPopover
 :FILE: resources/packages/app/editor/editor-edit-structured-input.js
-:LINE: 344
-:MINS: 11.4
+:LINE: 408
+:MINS: 12.4
 :END:
 
 Uses the shared inline popover to bind, edit, remove or rename an input confirmed by the current subtree. Edit preloads the stored literal or function reference. The field type determines which JSON values need wire tags. Edit and removal compare the displayed version with the preview. The editor repeats the command with its preview basis, then reloads the graph. A refused proposal keeps the draft in the popover.
 
-- source :: [[file:../../../resources/packages/app/editor/editor-edit-structured-input.js::function openStructuredInputPopover(anchorEl, target, action, field, draft = {}) {][resources/packages/app/editor/editor-edit-structured-input.js:344]]
+- source :: [[file:../../../resources/packages/app/editor/editor-edit-structured-input.js::function openStructuredInputPopover(anchorEl, target, action, field, draft = {}) {][resources/packages/app/editor/editor-edit-structured-input.js:408]]
 - see also :: [[file:editor.org::#editor/appendStructuredInputStrip][appendStructuredInputStrip]], [[file:crud.org::#crud/with-plan][with-plan]], [[file:editor.org::#editor/loadGraphData][loadGraphData]]
 - same file :: [[file:editor.org::#editor/structuredJsonCommand][structuredJsonCommand]], [[file:editor.org::#editor/structuredJsonDraft][structuredJsonDraft]], [[file:editor.org::#editor/structuredScalarControl][structuredScalarControl]]
 - referenced from :: [[file:editor.org::#editor/structuredJsonCommand][structuredJsonCommand]], [[file:editor.org::#editor/structuredScalarControl][structuredScalarControl]], [[file:editor.org::#editor/loadGraphData][loadGraphData]]
@@ -467,13 +467,13 @@ Reopen a saved record with a UUID and a map of text headers. The editor displays
 :PROPERTIES:
 :CUSTOM_ID: editor/structuredScalarControl
 :FILE: resources/packages/app/editor/editor-edit-structured-input.js
-:LINE: 557
+:LINE: 641
 :MINS: 3.8
 :END:
 
 The value selector distinguishes text from a keyword with the same spelling. Try ~:demo/name~ in both modes and compare the payloads. Null supplies a value, while Omit leaves the field out of the request. Restoring a draft restores both the selected mode and the text.
 
-- source :: [[file:../../../resources/packages/app/editor/editor-edit-structured-input.js::function structuredScalarControl(host, input, modes, caption, allowMissing = false) {][resources/packages/app/editor/editor-edit-structured-input.js:557]]
+- source :: [[file:../../../resources/packages/app/editor/editor-edit-structured-input.js::function structuredScalarControl(host, input, modes, caption, allowMissing = false) {][resources/packages/app/editor/editor-edit-structured-input.js:641]]
 - see also :: [[file:editor.org::#editor/openStructuredInputPopover][openStructuredInputPopover]], [[file:editor.org::#editor/mountStructuredRunInputs][mountStructuredRunInputs]]
 - same file :: [[file:editor.org::#editor/openStructuredInputPopover][openStructuredInputPopover]], [[file:editor.org::#editor/structuredJsonCommand][structuredJsonCommand]], [[file:editor.org::#editor/structuredJsonDraft][structuredJsonDraft]]
 
@@ -551,13 +551,13 @@ Asks ~/api/value-form~ for a widget appropriate to the [[file:glossary.org::#ter
 :PROPERTIES:
 :CUSTOM_ID: editor/writeBindingFields
 :FILE: resources/packages/app/editor/editor-edit-modes.js
-:LINE: 587
+:LINE: 585
 :MINS: 3.1
 :END:
 
 Follow a user saving a literal input: this writer targets its function and slot, creating an own binding with POST or updating an existing one with PUT. ~authMutate~ sends the form body through ~authFetch~; ~editor-branch-context.js~ attaches the current branch to API requests. The public handler is composed in [[file:../../../resources/packages/web/crud-write/fns.edn][web/crud-write/fns.edn]]: parse, reject unsafe changes, apply the write, then invalidate and notify. Versioned storage records the change in that branch. Ordinary type diagnostics can accompany a successful save; structural or secret-flow violations reject it. The caller reloads rows and lookups, then layout and rendering show the new value. Use the reading route in [[file:../../../docs/devtour/README.md][setup]] to follow the whole round trip.
 
-- source :: [[file:../../../resources/packages/app/editor/editor-edit-modes.js::async function writeBindingFields(arg, fields, opts = {}) {][resources/packages/app/editor/editor-edit-modes.js:587]]
+- source :: [[file:../../../resources/packages/app/editor/editor-edit-modes.js::async function writeBindingFields(arg, fields, opts = {}) {][resources/packages/app/editor/editor-edit-modes.js:585]]
 - see also :: [[file:web.org::#web/write-rej][write-rej]], [[file:versioning.org::#versioning/VersionedStorage][VersionedStorage]], [[file:crud.org::#crud/type-check-fn-after-mutation!][type-check-fn-after-mutation!]], [[file:crud.org::#crud/notify-after-write!][notify-after-write!]], [[file:editor.org::#editor/buildLookups][buildLookups]], [[file:editor.org::#editor/fetchBackendLayout][fetchBackendLayout]]
 - same file :: [[file:editor.org::#editor/enterArgValueEditMode][enterArgValueEditMode]]
 - referenced from :: [[file:editor.org::#editor/enterArgValueEditMode][enterArgValueEditMode]]
@@ -729,13 +729,13 @@ The retained legacy selective-copy compatibility path keeps only the chosen comp
 :PROPERTIES:
 :CUSTOM_ID: editor/apply!
 :FILE: src/graphden/editor/component_creation.clj
-:LINE: 292
+:LINE: 293
 :MINS: 1.9
 :END:
 
 Rebuilds the manifest, the fixed list of proposed objects and UUIDs, while holding the graph writer lock. It rejects a changed user, branch, source snapshot or existing identity. One transaction through the existing [[file:glossary.org::#term/protocol][storage decorators]] creates all rows with ordinary access checks. Cache-publication warnings preserve a successful commit and its identities. An internal preview lets lesson cleanup record exact new UUIDs before sending APPLY, so a lost network reply does not leave untracked objects. The explicit full bundle then activates by reference through the ordinary editor configuration; a conflict leaves the copied bundle available.
 
-- source :: [[file:../../../src/graphden/editor/component_creation.clj::(defn apply!][src/graphden/editor/component_creation.clj:292]]
+- source :: [[file:../../../src/graphden/editor/component_creation.clj::(defn apply!][src/graphden/editor/component_creation.clj:293]]
 - see also :: [[file:versioning.org::#versioning/call-with-write][call-with-write]]
 
 * 54. collect-closure
@@ -908,11 +908,11 @@ An Apps form is an ordinary server mutation, not a tutorial-only endpoint. Befor
 :PROPERTIES:
 :CUSTOM_ID: editor/_tourStartPositioning
 :FILE: resources/packages/app/editor/editor-tour-spot.js
-:LINE: 58
+:LINE: 60
 :MINS: 5.1
 :END:
 
 Follows the lesson's current DOM target independently of the 600 ms completion poll. DOM, size, scroll and viewport changes coalesce into one requestAnimationFrame update; short finite CSS motion and native Web Animations reported by their owners keep updates running while active. Native motion must affect a declared step target; pause, cancellation or detachment ends frame following. The observer excludes the tour's own overlay writes, so a stationary lesson performs no geometry scans. Pause, Lessons, lesson end and teardown call ~_tourStopFollowing~ to release observers, event handlers, the viewport subscription and any queued frame.
 
-- source :: [[file:../../../resources/packages/app/editor/editor-tour-spot.js::function _tourStartPositioning() {][resources/packages/app/editor/editor-tour-spot.js:58]]
+- source :: [[file:../../../resources/packages/app/editor/editor-tour-spot.js::function _tourStartPositioning() {][resources/packages/app/editor/editor-tour-spot.js:60]]
 - see also :: [[file:editor.org::#editor/_tourTick][_tourTick]]

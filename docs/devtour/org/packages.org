@@ -258,13 +258,13 @@ Creates the stored namespace hierarchy, such as ~core~ and ~core.arithmetic~, an
 :PROPERTIES:
 :CUSTOM_ID: packages/register-linked-types!
 :FILE: src/graphden/packages/sync.clj
-:LINE: 608
+:LINE: 617
 :MINS: 1.1
 :END:
 
 Restores the type registry without writing graph rows on a pinned restart. The loader links the V2 graph against the installation receipt. The registry checks signature coverage before recording public and private types from the offline sweep.
 
-- source :: [[file:../../../src/graphden/packages/sync.clj::(defn register-linked-types!][src/graphden/packages/sync.clj:608]]
+- source :: [[file:../../../src/graphden/packages/sync.clj::(defn register-linked-types!][src/graphden/packages/sync.clj:617]]
 - see also :: [[file:storage.org::#storage/verified-release][verified-release]]
 - same file :: [[file:packages.org::#packages/sync-graph-bundle!][sync-graph-bundle!]], [[file:packages.org::#packages/adopt-bundle-identities!][adopt-bundle-identities!]], [[file:packages.org::#packages/reconcile-bundle-scope!][reconcile-bundle-scope!]]
 - referenced from :: [[file:packages.org::#packages/prepare-stock-application][prepare-stock-application]]
@@ -286,13 +286,13 @@ Selects the installed application's router and its mount binding. The prepared r
 :PROPERTIES:
 :CUSTOM_ID: packages/sync-graph-bundle!
 :FILE: src/graphden/packages/sync.clj
-:LINE: 482
+:LINE: 491
 :MINS: 1.1
 :END:
 
 Imports a graph in one transaction. A composed function declares its bindings in ~:bind~. The loader checks references against the authorized functions available to the caller before publishing the new namespace.
 
-- source :: [[file:../../../src/graphden/packages/sync.clj::(defn sync-graph-bundle!][src/graphden/packages/sync.clj:482]]
+- source :: [[file:../../../src/graphden/packages/sync.clj::(defn sync-graph-bundle!][src/graphden/packages/sync.clj:491]]
 - see also :: [[file:types.org::#types/check-all-defs!][check-all-defs!]], [[file:versioning.org::#versioning/repoint-refs!][repoint-refs!]]
 - same file :: [[file:packages.org::#packages/register-linked-types!][register-linked-types!]], [[file:packages.org::#packages/adopt-bundle-identities!][adopt-bundle-identities!]], [[file:packages.org::#packages/reconcile-bundle-scope!][reconcile-bundle-scope!]]
 - referenced from :: [[file:boot.org::#boot/packages][packages]]
@@ -301,13 +301,13 @@ Imports a graph in one transaction. A composed function declares its bindings in
 :PROPERTIES:
 :CUSTOM_ID: packages/records->fn-defs
 :FILE: src/graphden/packages/export.clj
-:LINE: 219
+:LINE: 212
 :MINS: 1.8
 :END:
 
 Reconstructs standalone types and native declarations from their rows. Exporting a composed function requires its checked body, including nested input paths. This function rejects such rows to prevent an incomplete export.
 
-- source :: [[file:../../../src/graphden/packages/export.clj::(defn records->fn-defs][src/graphden/packages/export.clj:219]]
+- source :: [[file:../../../src/graphden/packages/export.clj::(defn records->fn-defs][src/graphden/packages/export.clj:212]]
 - same file :: [[file:packages.org::#packages/ref-kw][ref-kw]]
 
 * 23. ref-kw
@@ -427,26 +427,26 @@ Seeds starter themes, keymaps, and examples from ~starter-catalogue.edn~ at boot
 :PROPERTIES:
 :CUSTOM_ID: packages/adopt-bundle-identities!
 :FILE: src/graphden/packages/sync.clj
-:LINE: 500
+:LINE: 509
 :MINS: 3.2
 :END:
 
 During bundle import, aligns editor-created same-name identities with deterministic IDs and redirects their references. The surrounding graph pipeline chooses the target branch, excludes package-owned definitions, synchronizes the bundle, and optionally removes missing definitions. This identity-level repair is specific to import, not ordinary [[file:glossary.org::#term/mcp][MCP]] upsert.
 
-- source :: [[file:../../../src/graphden/packages/sync.clj::(defn adopt-bundle-identities!][src/graphden/packages/sync.clj:500]]
+- source :: [[file:../../../src/graphden/packages/sync.clj::(defn adopt-bundle-identities!][src/graphden/packages/sync.clj:509]]
 - same file :: [[file:packages.org::#packages/register-linked-types!][register-linked-types!]], [[file:packages.org::#packages/sync-graph-bundle!][sync-graph-bundle!]], [[file:packages.org::#packages/reconcile-bundle-scope!][reconcile-bundle-scope!]]
 
 * 33. reconcile-bundle-scope!
 :PROPERTIES:
 :CUSTOM_ID: packages/reconcile-bundle-scope!
 :FILE: src/graphden/packages/sync.clj
-:LINE: 543
+:LINE: 552
 :MINS: 4.5
 :END:
 
 Implements ~?prune=true~ within the bundle's namespaces. Definitions absent from the snapshot receive branch-specific [[file:glossary.org::#term/tombstone][tombstones]], including inherited definitions. It does not physically purge shared identities; referenced removals are retained and reported.
 
-- source :: [[file:../../../src/graphden/packages/sync.clj::(defn reconcile-bundle-scope!][src/graphden/packages/sync.clj:543]]
+- source :: [[file:../../../src/graphden/packages/sync.clj::(defn reconcile-bundle-scope!][src/graphden/packages/sync.clj:552]]
 - same file :: [[file:packages.org::#packages/register-linked-types!][register-linked-types!]], [[file:packages.org::#packages/sync-graph-bundle!][sync-graph-bundle!]], [[file:packages.org::#packages/adopt-bundle-identities!][adopt-bundle-identities!]]
 
 * 34. bundle->files

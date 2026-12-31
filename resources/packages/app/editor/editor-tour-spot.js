@@ -26,6 +26,8 @@ function _tourTargetElement(selector, visibleOnly = false) {
   if (!first) return null;
   let scrollable = null;
   const matches = el => {
+    // An inert subtree may still paint its old search results during refresh.
+    if (el.closest?.('[inert]')) return false;
     if (el.checkVisibility?.({visibilityProperty: true, opacityProperty: true}) === false) return false;
     const rect = el.getBoundingClientRect();
     if (!scrollable && rect.width > 0 && rect.height > 0) scrollable = el;

@@ -101,9 +101,16 @@ test('search spotlight chooses one visible instance of a matching function', () 
   const pinned = '#entity-list .search-exact-section ' + item;
   const tree = '#entity-list ' + item + ':not(.search-exact-section *)';
   const visible = new Set([pinned, tree]);
+  const inert = new Set();
+  document.querySelectorAll = sel => [document.querySelector(sel)].filter(Boolean);
   document.querySelector = sel => sel === step.target ? {id: 'search-input', getBoundingClientRect: () => ({width: 80, height: 20, top: 5, bottom: 25, left: 0, right: 80})} : visible.has(sel)
-    ? {getBoundingClientRect: () => ({width: 80, height: 20, top: 5, bottom: 25, left: 0, right: 80})} : null;
+    ? {closest: selector => selector === '[inert]' && inert.has(sel) ? {} : null, getBoundingClientRect: () => ({width: 80, height: 20, top: 5, bottom: 25, left: 0, right: 80})} : null;
   assert(ctx._tourEffTarget(step) === pinned, 'the exact match takes precedence');
+  inert.add(pinned);
+  assert(ctx._tourEffTarget(step) === tree, 'ignore the pinned result while it is inert');
+  inert.add(tree);
+  assert(ctx._tourEffTarget(step) === step.target, 'keep the filter available while results refresh');
+  inert.clear();
   const exact = {...step, check: {...step.check, 'fn-id': 'template'}};
   const template = tree.replace('selected', 'template');
   assert(ctx._tourEffTarget(exact) === step.target, 'a namesake cannot satisfy an exact selection');

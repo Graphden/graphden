@@ -19,13 +19,14 @@ test('selection waits for its exact navigation-root canvas, without an animation
       reads++;
       return painted === id ? {} : null;
     }},
-    selectFnByName: async identity => {
-      assert.equal(identity, 'fn:' + id, 'selection uses the visible row UUID, not an ambiguous label');
-      world.selectedFnId = id;
-    },
   };
   const select = vm.runInNewContext(body + '\nfilterAndSelect', world);
   const page = {url: () => world.location.href, fill: async () => {}, evaluate: async (fn, arg) => fn(arg),
+    locator: selector => ({first: () => ({click: async () => {
+      assert.ok(selector.includes('[data-fn-id="' + id + '"]'), 'click the visible row by UUID');
+      assert.ok(selector.includes(':visible:not([inert] *)'));
+      world.selectedFnId = id;
+    }})}),
     waitForFunction: async (fn, arg) => {
       const result = fn(arg);
       if (result) return {jsonValue: async () => result};

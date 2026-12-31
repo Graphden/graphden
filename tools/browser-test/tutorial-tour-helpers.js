@@ -526,7 +526,8 @@ async function filterAndSelect(page, filterText, fnName) {
     const check = typeof _tourStep === 'function' && _tourStep()?.check;
     return check?.kind === 'selected' && check.name === name;
   }, fnName)) await settleTourRing(page, 20000);
-  await page.evaluate(id => selectFnByName('fn:' + id), selectedId);
+  await page.locator('#entity-list .entity-item[data-fn-id="' + selectedId
+    + '"]:visible:not([inert] *) .name').first().click();
   await page.waitForFunction(({id, branch}) => selectedFnId === id
     && (new URL(location.href).searchParams.get('branch') || null) === branch
     && graphData?.fns?.some(fn => fn.id === id)

@@ -317,18 +317,21 @@ async function lesson31(page) {
          'the role row carries the capability that was ticked (got: ' + row + ')');
 
   await waitTourTitle(page, 'Give it a member', 30000);
-  // Membership is a SET: submitting the field replaces the whole list. Put
-  // the signed-in owner in and read it back.
-  // The submit is an htmx post that swaps the WHOLE panel; count swaps and
-  // wait for one, because the typed value is already in the input and a
-  // click on the row about to be replaced would land on nothing.
-  await page.evaluate(() => {
-    window.__gdSwaps = 0;
-    document.body.addEventListener('htmx:afterSettle', () => { window.__gdSwaps += 1; });
-  });
+  const ownRole = page.locator('[data-roles-panel] [data-tour-owned="role"]');
+  const members = ownRole.locator('form[hx-post$="/members"]');
+  const names = members.locator('[name="usernames"]');
+  const save = members.locator('button[type="submit"]');
   assert((await ownRole.innerText()).includes(ROLE_NAME), 'only this role is highlighted');
-  await ownRole.locator('[name="usernames"]').fill('');
-  await ownRole.locator('form button[type="submit"]').click();
+  assert(!(await names.inputValue()).trim(), 'no existing members will be replaced');
+  await names.fill(EMAIL);
+  await save.click();
+  await waitTourTitle(page, 'What they can do now', 30000);
+  assert((await names.evaluate(el => el.defaultValue)).trim().toLowerCase() === EMAIL.toLowerCase(),
+    'the server returned the signed-in member on the same role');
+  await nextTimes(page, 2, 'lesson 29');
+  await waitTourTitle(page, 'Take it back');
+  await names.fill('');
+  await save.click();
   await waitTourTitle(page, 'Delete the empty role', 30000);
   await ownRole.locator('.grant-delete').click();
   await page.waitForFunction((role) => {

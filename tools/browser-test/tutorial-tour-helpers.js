@@ -314,7 +314,8 @@ async function installSpotlightAudit(page) {
         const pop = document.getElementById('gd-tour-pop');
         if (!step || !pop) return;
         const eff = _tourEffTarget(step);
-        const el = eff ? document.querySelector(eff) : null;
+        const el = eff ? (typeof _tourTargetElement === 'function' && _tourTargetElement(eff, true))
+          || document.querySelector(eff) : null;
         const spot = document.getElementById('gd-tour-spot');
         const spotVis = !!spot && spot.classList.contains('gd-tour-visible');
         const sr = spotVis ? rr(spot) : null;
@@ -430,20 +431,27 @@ async function waitTourTitle(page, title, timeoutMs) {
 // it after the sampler had long committed. The sampler publishes what it
 // committed in window.__gdTourAuditKey. Include steps without targets so
 // their copy controls and card bounds are checked too.
-async function settleTourRing(page, timeoutMs) {
+async function settleTourRing(page, timeoutMs, selectedId) {
   if (!process.env.GRAPHDEN_TOUR_AUDIT) return;
   await installSpotlightAudit(page);
-  await page.waitForFunction(() => {
+  await page.waitForFunction(id => {
     if (typeof _tourStep !== 'function' || typeof _tourEffTarget !== 'function') return true;
     const step = _tourStep();
     if (!step) return true;
     const eff = _tourEffTarget(step);
     if (eff && !document.querySelector(eff)) return false;
+    if (id) {
+      const row = eff && _tourTargetElement(eff, true);
+      if (!row || row.dataset.fnId !== id || row.closest('[inert]')) return false;
+    }
     const lesson = (typeof _tourLesson === 'function') ? _tourLesson() : null;
     const recorded = window.__gdTourAuditKey || '';
     return recorded.startsWith([lesson?.id, step.title, eff, _tourState.step].join('|') + '|')
       && window.__gdTourAuditReady === true;
-  }, null, {timeout: timeoutMs || 5000, polling: 50}).catch(() => {});
+  }, selectedId || null, {timeout: timeoutMs || 5000, polling: 50}).catch(error => {
+    // Before clicking a search result the ring must have reached that exact row.
+    if (selectedId) throw error;
+  });
 }
 
 
@@ -525,7 +533,7 @@ async function filterAndSelect(page, filterText, fnName) {
   if (process.env.GRAPHDEN_TOUR_AUDIT && await page.evaluate(name => {
     const check = typeof _tourStep === 'function' && _tourStep()?.check;
     return check?.kind === 'selected' && check.name === name;
-  }, fnName)) await settleTourRing(page, 20000);
+  }, fnName)) await settleTourRing(page, 30000, selectedId);
   await page.locator('#entity-list .entity-item[data-fn-id="' + selectedId
     + '"]:visible:not([inert] *) .name').first().click();
   await page.waitForFunction(({id, branch}) => selectedFnId === id

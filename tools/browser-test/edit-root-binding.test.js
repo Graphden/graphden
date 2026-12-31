@@ -11,7 +11,15 @@ const {undoConfiguration} = require('./configuration-undo-test-helpers');
 const {storedRootPlan} = require('./root-plan-test-helpers');
 const branchName = 'root-binding-' + randomUUID();
 const branchApi = (method, path, body) => api(null, method, path, body, {'X-Graphden-Branch': branchName});
-const mainApi = (method, path, body) => api(null, method, path, body, {'X-Graphden-Branch': 'main'});
+const mainHeaders = {'X-Graphden-Branch': 'main'};
+async function valueReference(page, owner, headers) {
+  const {occupied} = await readInput(page, owner, headers);
+  const fields = occupied.filter(row => row.path.length === 1 && row.path[0] === 'value');
+  assert.equal(fields.length, 1, 'one exact value field');
+  const [field] = fields;
+  assert(field['binding-id'] && field['version-id'] && field['edit-ref']?.id, 'versioned reference is readable');
+  return {id: field['binding-id'], version: field['version-id'], target: field['edit-ref'].id};
+}
 const subtree = (call, id) => call('GET', '/api/graph/entities?scope=subtree&root-id=' + encodeURIComponent(id));
 const argument = (fn, name) => fn.args.find(arg => arg.name === name)?.expr;
 const keyOf = fn => argument(fn, 'key')?.value?.[2];
@@ -24,7 +32,7 @@ function menuView(plan) {
   assert(component, 'account-menu has an ordinary retained view field');
   const value = component.args.find(arg => arg.name === 'value');
   assert.equal(value.expr.kind, 'closure');
-  return {owner: component.id, slot: value.slot, target: value.expr.fn};
+  return {owner: component.id, target: value.expr.fn};
 }
 function successful(result, action) {
   assert(result.ok !== false && (!result.status || result.status < 400), action + ': ' + JSON.stringify(result));
@@ -110,10 +118,10 @@ async function viewTree(page, label) {
     await page.goto(BASE + '/?branch=' + encodeURIComponent(branchName) + '#core.logic.const');
     await page.waitForFunction(() => window.gdPrefsReady && window.gdPrefOwner && window.gdEditorRoot?.componentNow('account-menu'), null, {timeout: 120000});
     const originalPlan = await checkedRoot(page);
-    shippedOwner = menuView(originalPlan).owner;
-    const shipped = await subtree(mainApi, shippedOwner);
-    mainBinding = shipped.bindings.find(row => row['fn-id'] === shippedOwner && row['slot-id'] === menuView(originalPlan).slot);
-    assert(mainBinding?.['ref-fn-id'], 'shipped HOF reference is recorded read-only');
+    const shipped = menuView(originalPlan);
+    shippedOwner = shipped.owner;
+    mainBinding = await valueReference(page, shippedOwner, mainHeaders);
+    assert.equal(mainBinding.target, shipped.target, 'shipped reference agrees with the exported closure');
     await page.locator('#auth-lock-btn').click();
     const originalLabel = await page.locator('[role="menuitem"][data-action="settings"]').innerText();
     await page.keyboard.press('Escape');
@@ -157,12 +165,15 @@ async function viewTree(page, label) {
     console.log('Stored user HOF fixture: ' + JSON.stringify({wrapper: wrapper.id, callbacks,
       arg: {path: arg.path, 'value-present': Object.hasOwn(arg, 'edit-value'),
         'ref-fn-id': arg['edit-ref']?.id ?? null, 'value-is-null': arg['edit-value'] === null}}));
-    const manifest = await subtree(branchApi, copy.manifest.roots['configuration-id']);
-    const viewIdentities = manifest.bindings.filter(row => row['ref-fn-id'] === view && row['type-override-fn-id']);
-    assert.equal(viewIdentities.length, 1, 'personal manifest has one terminal view identity');
-    assert(copy.manifest.functions.some(row => row.id === viewIdentities[0]['fn-id']), 'selection edit is user-owned');
+    const usages = successful(await branchApi('POST', '/api/fns/usages', {'fn-id': view}), 'read view callers');
+    assert.equal(usages['truncated?'], false);
+    const owned = new Set(copy.manifest.functions.map(row => row.id));
+    const callers = [...new Set(usages.usages.map(row => row['fn-id']).filter(id => owned.has(id)))];
+    assert.equal(callers.length, 1, 'one view identity owned by the personal copy');
+    const terminal = await valueReference(page, callers[0], headers);
+    assert.equal(terminal.target, view);
     await writeInput(page, {
-      action: 'edit', 'fn-id': viewIdentities[0]['fn-id'], 'binding-id': viewIdentities[0].id, 'ref-fn-id': wrapper.id,
+      action: 'edit', 'fn-id': callers[0], 'binding-id': terminal.id, 'ref-fn-id': wrapper.id,
     }, headers);
     await page.evaluate(() => gdCaptureUIConfiguration(new AbortController().signal));
     const state = await page.evaluate(() => gdUIConfigurationState());
@@ -206,8 +217,8 @@ async function viewTree(page, label) {
       if (activation) assert.equal((await undoConfiguration(page, activation)).ok, true, 'exact activation receipt restores prior selection');
       await page.close();
       if (mainBinding) {
-        const main = await subtree(mainApi, shippedOwner);
-        assert.equal(main.bindings.find(row => row.id === mainBinding.id)['ref-fn-id'], mainBinding['ref-fn-id'], 'shipped main HOF binding was never changed');
+        assert.deepEqual(await valueReference(null, shippedOwner, mainHeaders), mainBinding,
+          'shipped main reference and version were never changed');
       }
       const functions = [...(copy?.manifest.functions || []), ...custom];
       if (functions.length) {

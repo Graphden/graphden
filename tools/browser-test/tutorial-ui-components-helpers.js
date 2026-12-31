@@ -26,29 +26,17 @@ async function selectCreatedLeaf(page, manifest, group, name) {
   // legitimately has two rows. Click its first visible presentation.
   await page.locator('#entity-list .entity-item[data-fn-id="' + fn.id + '"]:visible .name').first().click();
   await page.waitForFunction(id => selectedFnId === id, fn.id);
-  const card = page.locator('.node-overlay[data-fn-name="' + name + '"]');
-  await card.locator('.ancestor-line').first().click();
   return fn.id;
 }
 
-async function editOwnValue(page, fnId, slot, value, position) {
-  // Read the actual graph→DOM association; the mutation itself uses the
-  // visible typed form, never an API write or synthetic click.
-  await page.waitForFunction(({id, slot, position}) => [...document.querySelectorAll('.arg-value-editable')].some(el => {
-    const node = gv.node(el.closest('.node-overlay').dataset.nodeId);
-    const arg = node && argRowFromNode(node.data());
-    return arg?.['fn-id'] === id && arg.name === slot && (position === undefined || arg.position === position);
-  }), {id: fnId, slot, position});
-  const selector = await page.evaluate(({id, slot, position}) => {
-    const el = [...document.querySelectorAll('.arg-value-editable')].find(el => {
-      const arg = argRowFromNode(gv.node(el.closest('.node-overlay').dataset.nodeId).data());
-      return arg?.['fn-id'] === id && arg.name === slot && (position === undefined || arg.position === position);
-    });
-    return '.node-overlay[data-node-id="' + CSS.escape(el.closest('.node-overlay').dataset.nodeId) + '"] .arg-value-editable';
-  }, {id: fnId, slot, position});
-  await page.locator(selector).click();
+async function editOwnValue(page, fnId, slot, value) {
+  const group = page.locator('[data-inspector-inputs="' + fnId + '"]');
+  const action = JSON.stringify(['edit', [slot]]);
+  const button = group.locator('button[data-input-action=' + JSON.stringify(action) + ']');
+  await button.click();
   const popover = page.locator('.arg-value-edit-popover');
-  const input = popover.locator('[data-form-field], .arg-value-edit-input').first();
+  const input = popover.locator(value.startsWith('#')
+    ? '[data-form-field]:visible' : '[data-form-field]:visible, .arg-value-edit-input:visible').first();
   // The popover appears before its asynchronous typed form arrives.
   // Wait for the value control before checking which widget was rendered.
   await input.waitFor({state: 'visible', timeout: 60000});
@@ -57,42 +45,6 @@ async function editOwnValue(page, fnId, slot, value, position) {
   await input.fill(value);
   await popover.getByRole('button', {name: 'Save', exact: true}).click();
   await popover.waitFor({state: 'detached'});
-}
-
-async function waitForPersonalMenuValue(page, fnId, configuration, value, token = '--gd-account-menu-hover') {
-  // Saving detaches the form before graph data and its authorized personal
-  // plan finish reloading. Opening earlier is closed by that reload.
-  await page.waitForFunction(({fnId, configuration, value, token}) => {
-    const shell = window.gdShellMenuGraph;
-    if (!shell?.ready || !shell.runtime || window.gdUIComponentsRoots?.()['menu-id'] !== configuration
-      || window.gdUIComponentRuntimeIdentity?.('account-menu') !== window.gdUIConfigurationState?.()?.selection?.['fn-id']
-      || !(graphData.bindings || []).some(row => row['fn-id'] === fnId && row.value === value
-        && lookups.slotMap.get(row['slot-id'])?.name === 'value')) return false;
-    const key = window.GraphdenBrowser.keyword;
-    const theme = new Map(Object.entries(window.gdGraphThemeBase()).map(([name, token]) => [key(name), token]));
-    const view = shell.runtime.run('view', {state: shell.state, theme});
-    return view.get(key(token === '--bg' ? 'theme-tokens' : 'menu-tokens'))?.get(token) === value;
-  }, {fnId, configuration, value, token}, {timeout: 60000});
-}
-
-async function waitForPersonalMenuHome(page, fnId, configuration) {
-  await page.waitForFunction(({fnId, configuration}) => {
-    const shell = window.gdShellMenuGraph;
-    if (!shell?.ready || !shell.runtime || window.gdUIComponentsRoots?.()['menu-id'] !== configuration
-      || window.gdUIComponentRuntimeIdentity?.('account-menu') !== window.gdUIConfigurationState?.()?.selection?.['fn-id']) return false;
-    const binding = (graphData.bindings || []).find(row => row['fn-id'] === fnId
-      && lookups.slotMap.get(row['slot-id'])?.name === 'vals');
-    if (!(graphData['list-items'] || []).some(row => row['binding-id'] === binding?.id
-      && row.position === 2 && row.value === 'last')) return false;
-    // Inspect the pure update result without changing mounted state. The
-    // real Home key below still proves focus and active-index behavior.
-    const key = window.GraphdenBrowser.keyword;
-    const context = new Map([[key('items'), ['first', 'middle', 'last']]]);
-    const update = (state, kind, pressed = '') => shell.runtime.run('update', {state, context,
-      event: new Map([[key('kind'), kind], [key('key'), pressed], [key('index'), -1]])});
-    const opened = update(shell.runtime.run('initial'), 'open');
-    return update(opened, 'keydown', 'Home').get(key('active')) === 2;
-  }, {fnId, configuration}, {timeout: 60000});
 }
 
 function componentCleanupTimeout(manifest) {
@@ -263,4 +215,4 @@ async function walkUIComponentsLesson(page, {onReceipt = async () => {}, onStage
   return manifest;
 }
 
-module.exports = {componentCleanupTimeout, walkUIComponentsLesson, bindPersonalMenuTheme, selectCreatedLeaf, editOwnValue, waitForPersonalMenuValue, waitForPersonalMenuHome};
+module.exports = {componentCleanupTimeout, walkUIComponentsLesson, bindPersonalMenuTheme, selectCreatedLeaf, editOwnValue};

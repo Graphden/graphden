@@ -9,6 +9,7 @@ const {chromium} = require('playwright');
 const {assert, newContext, api} = require('./edit-test-helpers');
 const {undoConfiguration} = require('./configuration-undo-test-helpers');
 const {trackHomeSetup} = require('./configuration-home-test-helpers');
+const {readInput} = require('./structured-input-helpers');
 const {selectCreatedLeaf, editOwnValue} = require('./tutorial-ui-components-helpers');
 const {observeUIPlanLoads, captureLoadedUIComponents, waitForLoadedUIComponents, drainUIPlanReplies} = require('./ui-component-runtime-test-helpers');
 
@@ -77,7 +78,8 @@ async function editPickerAndSettle(page, leaf, value) {
     const original = menu.reload;
     const proof = {started: 0, finished: 0, after: null};
     const changed = () => {
-      if (graphData.bindings.some(row => row['fn-id'] === leaf && row.value === value)) proof.after = proof.started;
+      if (gdStructuredInputFor(leaf)?.occupied?.some(row => row.path.length === 1
+        && row.path[0] === 'value' && row['edit-value'] === value)) proof.after = proof.started;
     };
     menu.reload = async function(...args) {
       const own = ++proof.started;
@@ -234,7 +236,8 @@ async function cleanup(page, receipts, scope = 'final') {
     await page.waitForFunction(id => gdUIComponentRuntimeIdentity('recents') === id, recents.activationId);
     assert(await page.evaluate(id => gdUIComponentsRoots()['picker-id'] === id, picker.roots['picker-id']),
       'adding Recents retains the authored picker view identity');
-    assert(await page.evaluate(id => graphData.bindings.some(row => row['fn-id'] === id && row.value === 'rgb(254, 215, 170)'), leaf),
+    assert((await readInput(page, leaf)).occupied.some(row => row.path.length === 1
+      && row.path[0] === 'value' && row['edit-value'] === 'rgb(254, 215, 170)'),
       'adding Recents preserves the edited picker value');
     const ownedPicker = new Set(picker.functions.map(row => row.id));
     assert(recents.functions.every(row => !ownedPicker.has(row.id)), 'new receipt excludes all retained picker identities');
@@ -247,7 +250,8 @@ async function cleanup(page, receipts, scope = 'final') {
     await page.waitForFunction(id => gdUIComponentRuntimeIdentity('inspector') === id, inspector.activationId);
     assert(await page.evaluate(id => gdUIComponentsRoots()['picker-id'] === id, picker.roots['picker-id']),
       'adding Inspector retains the authored picker identity');
-    assert(await page.evaluate(id => graphData.bindings.some(row => row['fn-id'] === id && row.value === 'rgb(254, 215, 170)'), leaf),
+    assert((await readInput(page, leaf)).occupied.some(row => row.path.length === 1
+      && row.path[0] === 'value' && row['edit-value'] === 'rgb(254, 215, 170)'),
       'adding Inspector preserves the edited picker leaf');
     const retained = new Set([...picker.functions, ...recents.functions].map(row => row.id));
     assert(inspector.functions.every(row => !retained.has(row.id)), 'Inspector receipt excludes both retained component closures');
@@ -260,7 +264,8 @@ async function cleanup(page, receipts, scope = 'final') {
     await page.waitForFunction(id => gdUIComponentRuntimeIdentity('explorer') === id, explorer.activationId);
     assert(await page.evaluate(id => gdUIComponentsRoots()['picker-id'] === id, picker.roots['picker-id']),
       'adding the Explorer toolbar retains the authored picker identity');
-    assert(await page.evaluate(id => graphData.bindings.some(row => row['fn-id'] === id && row.value === 'rgb(254, 215, 170)'), leaf),
+    assert((await readInput(page, leaf)).occupied.some(row => row.path.length === 1
+      && row.path[0] === 'value' && row['edit-value'] === 'rgb(254, 215, 170)'),
       'adding the Explorer toolbar preserves the edited picker leaf');
     const existing = new Set([...picker.functions, ...recents.functions, ...inspector.functions].map(row => row.id));
     assert(explorer.functions.every(row => !existing.has(row.id)), 'Explorer receipt contains only new graph identities');

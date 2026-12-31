@@ -10,6 +10,28 @@ const { createDocument } = require('./mini-dom');
 const { installWindowEvents } = require('./window-events');
 
 const EDITOR = path.join(__dirname, '../../resources/packages/app/editor');
+// A slow refresh must not leave new search rows undecorated.
+{
+  let notify;
+  const calls = [];
+  const sidebar = vm.createContext({
+    document: {getElementById: () => ({})},
+    MutationObserver: class {
+      constructor(callback) { notify = callback; }
+      observe() {}
+    },
+    setTimeout: fn => fn(), clearTimeout() {},
+    _gdDiffMode: {fetchedAt: 0}, _gdDiffModeFetching: false,
+    gdDiffModeRefresh() { calls.push('refresh'); sidebar._gdDiffModeFetching = true; },
+  });
+  vm.runInContext(fs.readFileSync(path.join(EDITOR, 'editor-diff-sidebar.js'), 'utf8'), sidebar);
+  sidebar.gdDiffModeDecorateSidebar = () => calls.push('decorate');
+  sidebar.gdDiffModeObserve();
+  notify([{target: {}}]);
+  notify([{target: {}}]);
+  assert.deepEqual(calls, ['decorate', 'refresh', 'decorate']);
+}
+
 const doc = createDocument();
 const inspector = doc.createElement('div');
 inspector.id = 'gd-inspector';

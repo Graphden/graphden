@@ -327,13 +327,12 @@ function gdDiffModeObserve() {
       && record.target.closest('.gd-diff-graph-host'))) return;
     clearTimeout(_gdDiffDecorateTimer);
     _gdDiffDecorateTimer = setTimeout(() => {
-      // Refresh stale data opportunistically: a rebuild usually means
-      // the graph changed. At most one refetch per 20s.
+      // Rebuilt rows have no badges. Paint the current comparison first,
+      // including its owner check, while the next snapshot is requested.
+      gdDiffModeDecorateSidebar();
       if (_gdDiffMode && Date.now() - _gdDiffMode.fetchedAt > 20000
           && !_gdDiffModeFetching) {
         gdDiffModeRefresh();
-      } else {
-        gdDiffModeDecorateSidebar();
       }
     }, 150);
   });

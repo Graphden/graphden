@@ -20,28 +20,55 @@
 (defonce ^:private marker-key (Object.))
 
 
-(defn- sort-by-printed
-  [key-fn values]
-  ;; sort-by recomputes its key on each comparison. Print once per immutable
-  ;; item, retaining the same stable ordering and canonical digest bytes.
-  (if (next values)
-    (->> values
-         (map (fn [value] [(pr-str (key-fn value)) value]))
-         (sort-by first)
-         (mapv second))
-    (vec values)))
+(declare canonical-text)
 
 
-(defn- canonical
-  [value]
+(defn- append-container!
+  "Write the tagged vector directly. Only map keys and set elements need
+   independent strings for their canonical sort order."
+  [^StringBuilder out tag items append-item!]
+  (StringBuilder/.append out "[")
+  (StringBuilder/.append out ^String (str tag))
+  (StringBuilder/.append out " [")
+  (loop [remaining (seq items)]
+    (when remaining
+      (append-item! out (first remaining))
+      (when-let [more (next remaining)]
+        (StringBuilder/.append out " ")
+        (recur more))))
+  (StringBuilder/.append out "]]"))
+
+
+(defn- append-value!
+  [^StringBuilder out value]
   (cond
-    (map? value) [::map (->> value
-                             (map (fn [[k v]] [(canonical k) (canonical v)]))
-                             (sort-by-printed first))]
-    (set? value) [::set (sort-by-printed identity (map canonical value))]
-    (vector? value) [::vector (mapv canonical value)]
-    (sequential? value) [::sequence (mapv canonical value)]
-    :else value))
+    (map? value)
+    (append-container! out ::map
+                       (sort-by first (map (fn [[k v]] [(canonical-text k) v]) value))
+                       (fn [^StringBuilder buffer [k v]]
+                         (StringBuilder/.append buffer "[")
+                         (StringBuilder/.append buffer ^String k)
+                         (StringBuilder/.append buffer " ")
+                         (append-value! buffer v)
+                         (StringBuilder/.append buffer "]")))
+
+    (set? value)
+    (append-container! out ::set (sort (map canonical-text value))
+                       (fn [^StringBuilder buffer item] (StringBuilder/.append buffer ^String item)))
+
+    (vector? value) (append-container! out ::vector value append-value!)
+    (sequential? value) (append-container! out ::sequence value append-value!)
+    (nil? value) (StringBuilder/.append out "nil")
+    (or (keyword? value) (boolean? value)) (StringBuilder/.append out ^String (str value))
+    (uuid? value) (StringBuilder/.append out ^String (str "#uuid \"" value "\""))
+    :else (StringBuilder/.append out ^String (pr-str value))))
+
+
+(defn- canonical-text
+  [value]
+  (let [out (StringBuilder.)]
+    (append-value! out value)
+    (str out)))
 
 
 (defn fingerprint-data
@@ -51,7 +78,7 @@
   (binding [*print-length* nil *print-level* nil *print-meta* false
             *print-readably* true *print-dup* false *print-namespace-maps* false]
     (ids/digest-hex "SHA-256"
-                    (pr-str (canonical value)))))
+                    (canonical-text value))))
 
 
 (defn fingerprint

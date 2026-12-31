@@ -201,7 +201,8 @@ const {observeRootServerCalls, withoutRecoveredServerErrors, withoutRecoveredRoo
     await page.keyboard.press('Escape');
     await popover.waitFor({state: 'detached'});
     assert(await page.evaluate(() => valuesLiveProof.native.isConnected), 'cancel keeps the original edit control');
-    await card.locator('.drag-handle').scrollIntoViewIfNeeded();
+    phase = 'native-drag';
+    await reachable(card.locator('.drag-handle'));
     const handle = await page.evaluateHandle(() => valuesLiveProof.card.querySelector('.drag-handle'));
     const dragBox = await handle.asElement().boundingBox();
     assert(dragBox, 'native drag handle is measured');

@@ -6,6 +6,8 @@
  * Create drag handle for any overlay. `graphNode` is a `gv` element.
  */
 function createDragHandle(overlay, graphNode) {
+  // The overlay can survive a layout refresh that replaces the model row.
+  const nodeId = graphNode?.id();
   const dragHandle = document.createElement('div');
   dragHandle.className = 'drag-handle';
   dragHandle.style.height = '12px';
@@ -19,11 +21,11 @@ function createDragHandle(overlay, graphNode) {
 
   // Shared drag logic for mouse and touch
   const startDrag = (startX, startY, moveEvent, endEvent, getXY, isTouch) => {
-    if (!graphNode) return;
+    if (!nodeId || !gv.node(nodeId)) return;
 
     isGrabbing = true;
     dragHandle.style.cursor = 'grabbing';
-    userMovedNodes.add(graphNode.id());
+    userMovedNodes.add(nodeId);
 
     // Disable background panning while we own the gesture. Without this, on
     // touch the finger drag also pans the viewport, doubling the visual
@@ -48,8 +50,10 @@ function createDragHandle(overlay, graphNode) {
       lastX = mx;
       lastY = my;
 
-      const pos = graphNode.position();
-      graphNode.position({ x: pos.x + dx, y: pos.y + dy });
+      const current = gv.node(nodeId);
+      if (!current) return onEnd();
+      const pos = current.position();
+      current.position({ x: pos.x + dx, y: pos.y + dy });
       updateOverlayPositions();
     };
 

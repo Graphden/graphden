@@ -4,61 +4,57 @@
    in one view while remaining invisible in the other.")
 
 
-(defn- declaration-edges
+(defn- visit-declarations!
   [fns fn-slots slot-by-id edge target-id]
-  (let [input-owners (delay (group-by :input-type-fn-id (filter :input-type-fn-id fns)))
-        declaration (fn [id type-id kind]
-                      (when (or (nil? target-id) (= target-id type-id))
-                        (edge id type-id kind nil)))]
-    (concat
-      (keep (fn [{:keys [id base-fn-id]}]
-              (declaration id base-fn-id :base-of))
-            fns)
-      (keep (fn [{:keys [id element-fn-id]}]
-              (declaration id element-fn-id :element-of))
-            fns)
-      (keep (fn [{:keys [id input-type-fn-id]}]
-              (declaration id input-type-fn-id :input-of))
-            fns)
-      (keep (fn [{:keys [id return-type-fn-id]}]
-              (declaration id return-type-fn-id :return-of))
-            fns)
-      (mapcat (fn [{:keys [fn-id slot-id]}]
-                (when-let [slot (get slot-by-id slot-id)]
-                  (when (or (nil? target-id) (= target-id (:type-fn-id slot)))
-                    (let [owners (if-let [callers (get @input-owners fn-id)] (map :id callers) [fn-id])]
-                      (keep #(edge % (:type-fn-id slot) :slot-of (:name slot)) owners)))))
-              fn-slots))))
+  (let [input-owners (delay (group-by :input-type-fn-id (filter :input-type-fn-id fns)))]
+    (doseq [[k kind] [[:base-fn-id :base-of] [:element-fn-id :element-of]
+                      [:input-type-fn-id :input-of] [:return-type-fn-id :return-of]]
+            row fns
+            :let [type-id (k row)]
+            :when (and type-id (or (nil? target-id) (= target-id type-id)))]
+      (edge (:id row) type-id kind nil))
+    (doseq [{:keys [fn-id slot-id]} fn-slots
+            :let [slot (get slot-by-id slot-id)
+                  type-id (:type-fn-id slot)]
+            :when (and type-id (or (nil? target-id) (= target-id type-id)))]
+      (if-let [callers (get @input-owners fn-id)]
+        (doseq [caller callers]
+          (edge (:id caller) type-id :slot-of (:name slot)))
+        (edge fn-id type-id :slot-of (:name slot))))))
 
 
-(defn- collect-edges
-  "One edge per semantic use. The caller must pass a graph already filtered for
-   its viewer; this pure index does not make authorization decisions."
-  [{:keys [fns slots fn-slots input-bindings]} execution-only? target-id]
+(defn- visit-edges!
+  "Traverse only references of owners present in the viewer's graph."
+  [{:keys [fns slots fn-slots input-bindings]} execution-only? target-id emit!]
   (let [visible-owners (into #{} (map :id) fns)
         slot-by-id (when (or (seq input-bindings) (not execution-only?))
                      (into {} (map (juxt :id identity)) slots))
         edge (fn [owner target kind slot-name]
-               (when (and (contains? visible-owners owner) target)
-                 (cond-> {:fn-id owner :target-id target :kind kind}
-                   slot-name (assoc :slot-name slot-name))))]
-    (vec
-      (distinct
-        (concat
-          (mapcat (fn [{:keys [id parent-ids]}]
-                    (keep #(edge id % :parent-of nil) parent-ids))
-                  fns)
-          (mapcat (fn [{:keys [fn-id target-path ref-fn-id resolver-fn-id type-override-fn-id]}]
-                    (let [field (peek target-path)
-                          id (if (string? field) (parse-uuid field) field)
-                          label (:name (slot-by-id id))]
-                      (keep identity [(edge fn-id ref-fn-id :ref-of label)
-                                      (edge fn-id resolver-fn-id :resolver-of label)
-                                      (when (and (not execution-only?) (or (nil? target-id) (= target-id type-override-fn-id)))
-                                        (edge fn-id type-override-fn-id :binding-of label))])))
-                  input-bindings)
-          (when-not execution-only?
-            (declaration-edges fns fn-slots slot-by-id edge target-id)))))))
+               (when (and target (contains? visible-owners owner))
+                 (emit! owner target kind slot-name)))]
+    (doseq [{:keys [id parent-ids]} fns
+            parent parent-ids]
+      (edge id parent :parent-of nil))
+    (doseq [{:keys [fn-id target-path ref-fn-id resolver-fn-id type-override-fn-id]} input-bindings]
+      (let [field (peek target-path)
+            id (if (string? field) (parse-uuid field) field)
+            label (:name (slot-by-id id))]
+        (edge fn-id ref-fn-id :ref-of label)
+        (edge fn-id resolver-fn-id :resolver-of label)
+        (when (and (not execution-only?) (or (nil? target-id) (= target-id type-override-fn-id)))
+          (edge fn-id type-override-fn-id :binding-of label))))
+    (when-not execution-only?
+      (visit-declarations! fns fn-slots slot-by-id edge target-id))))
+
+
+(defn- collect-edges
+  [graph execution-only? target-id]
+  (let [result (java.util.LinkedHashSet.)]
+    (visit-edges! graph execution-only? target-id
+                  (fn [owner target kind slot-name]
+                    (java.util.Set/.add result (cond-> {:fn-id owner :target-id target :kind kind}
+                                                 slot-name (assoc :slot-name slot-name)))))
+    (vec result)))
 
 
 (defn edges
@@ -84,10 +80,11 @@
 (defn by-source
   "Owner fn-id -> referenced fn-ids. Traversal treats every edge kind equally."
   [graph]
-  (reduce (fn [index {:keys [fn-id target-id]}]
-            (update index fn-id (fnil conj #{}) target-id))
-          {}
-          (edges graph)))
+  (let [index (java.util.HashMap.)]
+    (visit-edges! graph false nil
+                  (fn [owner target _ _]
+                    (java.util.Map/.put index owner (conj (java.util.Map/.getOrDefault index owner #{}) target))))
+    (into {} index)))
 
 
 (defn execution-link?

@@ -41,6 +41,9 @@
              [root :binding-of]}
            (set (map (juxt :fn-id :kind) uses))))
     (is (= 7 (count uses)) "repeated references to the same field are one semantic use")
+    (is (= (reduce (fn [m {:keys [fn-id target-id]}]
+                     (update m fn-id (fnil conj #{}) target-id)) {} (refs/edges graph))
+           (refs/by-source graph)))
     (is (= #{parent target other} (get (refs/by-source graph) root)))
     (is (nil? (get (refs/by-source
                      (update graph :fns

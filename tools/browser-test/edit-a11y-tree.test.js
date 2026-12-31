@@ -157,7 +157,14 @@ const rowInfo = () => {
       console.log('  – expand probe skipped: every namespace already open');
     } else {
       await page.keyboard.press('ArrowRight');
-      await page.waitForTimeout(600);
+      // Expanding an unloaded namespace inserts a loading placeholder first.
+      await page.waitForFunction(path => {
+        const header = document.querySelector('#entity-list [data-ns-path="' + CSS.escape(path) + '"]');
+        const group = header?.nextElementSibling;
+        return header?.getAttribute('aria-expanded') === 'true'
+          && group?.classList.contains('ns-children')
+          && group.querySelector('[role="treeitem"]') !== null;
+      }, beforeExpand.path, {timeout: 30000});
       const afterExpand = await page.evaluate((path) => {
         const ns = document.querySelector('#entity-list [data-ns-path="' + path + '"]');
         return {
@@ -175,7 +182,6 @@ const rowInfo = () => {
         document.querySelector('#entity-list [data-ns-path="' + path + '"]').focus();
       }, beforeExpand.path);
       await page.keyboard.press('ArrowLeft');
-      await page.waitForTimeout(400);
       const collapsed = await page.evaluate((path) => document
         .querySelector('#entity-list [data-ns-path="' + path + '"]')
         ?.getAttribute('aria-expanded'), beforeExpand.path);

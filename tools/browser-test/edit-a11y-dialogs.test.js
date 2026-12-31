@@ -323,11 +323,11 @@ const ACTIVE = () => {
     // exit button 23 Tabs away): the first Escape leaves the field for the
     // exit button, the second leaves the surface.
     await page.evaluate(() => gdShellSurface('market'));
-    await page.waitForSelector('#gd-market input.mk-search', {timeout: 15000});
-    await page.waitForTimeout(500);
-    await page.evaluate(() => document.querySelector('#gd-market input.mk-search').focus());
+    const marketSearch = page.locator('#gd-market input.mk-search');
+    await marketSearch.waitFor({state: 'visible', timeout: 30000});
+    await marketSearch.focus();
     await page.keyboard.press('Escape');
-    await page.waitForTimeout(150);
+    await page.waitForFunction(() => document.activeElement?.id === 'gd-surface-exit', null, {timeout: 5000});
     const fieldEsc = await page.evaluate(() => ({
       surface: document.body.getAttribute('data-surface'),
       onExit: document.activeElement?.id === 'gd-surface-exit',

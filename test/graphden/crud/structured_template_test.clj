@@ -59,7 +59,13 @@
       (is (= [parent] @seen))
       (is (not (allowed? (assoc-in graph [:fns child :parent-ids] [child]))))
       (is (not (allowed? (assoc-in graph [:fns child :input-type-fn-id] t))))
-      (is (not (allowed? (assoc-in graph [:fns child :return-type-fn-id] t))))
+      (let [declared (assoc-in graph [:fns child :return-type-fn-id] t)]
+        (is (allowed? declared))
+        (is (allowed? (assoc-in declared [:fns child :lambda-params] ["value"])))
+        (is (not (allowed? (assoc-in declared [:fns child :base-fn-id] parent))))
+        (is (not (allowed? (assoc-in declared [:fns child :constraint] [:>= 0]))))
+        (with-redefs [run/authorable-package-root? (constantly false)]
+          (is (not (#'authoring/extendable? ctx declared child nil)))))
       (let [configured (assoc graph :bindings {(random-uuid) {:fn-id child}})]
         (with-redefs [run/authorable-package-root? (fn [& _] (throw (AssertionError. "Unexpected template fallback")))]
           (is (not (#'authoring/extendable? ctx configured child {:runnable nil})))

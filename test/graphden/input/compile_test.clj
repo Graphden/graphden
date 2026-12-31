@@ -414,10 +414,16 @@
         {:keys [closure analysis context]} (compiled definitions functions)]
     (is (= ["b1" "a2" "b3"] (invoke closure)))
     (is (= :callback-outside-invocation (rejection-code #((first @retained) "outside"))))
-    (is (= :unsupported-closure-scope
-           (rejection-code #(browser/export-named analysis {:snapshot-id (:snapshot-id context)
-                                                            :allow-fn? (constantly true)
-                                                            :implementations (fixture/implementations definitions functions)}))))))
+    ;; Nested frames are supported. These fixture implementations, however,
+    ;; have no browser primitive, so the exporter must still reject them.
+    (let [error (try
+                  (browser/export-named analysis {:snapshot-id (:snapshot-id context)
+                                                  :allow-fn? (constantly true)
+                                                  :implementations (fixture/implementations definitions functions)})
+                  nil
+                  (catch clojure.lang.ExceptionInfo failure (ex-data failure)))]
+      (is (= :unsupported-browser-primitive (:code error)))
+      (is (contains? (set (map fixture/id (keys definitions))) (:base-fn-id error))))))
 
 
 (deftest exposed-callback-capture-keeps-its-scope-and-surrounding-invocation

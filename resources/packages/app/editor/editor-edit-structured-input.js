@@ -338,55 +338,19 @@ function openInputPolicyPopover(anchorEl, {fnId, isCurrent}, {path, type, 'candi
   });
 }
 
-// Keep the checked structured value and version as the source of truth.
-// A late form may enhance an untouched editor, never replace a user's draft.
-async function installStructuredTextWidget(control, target, bindingId, modeButtons) {
-  const initial = structuredTextValue(control);
-  const payload = await fetchValueForm({'fn-id': target.fnId, 'binding-id': bindingId});
-  if (!payload?.form || payload.ok === false || !control.isConnected || control.readOnly
-      || !target.isCurrent() || structuredTextValue(control) !== initial) return;
-  const root = renderHiccup(payload.form);
-  if (!root?.querySelectorAll) return;
-  const fields = root.querySelectorAll('[data-form-field]');
-  const field = fields[0];
-  const widget = field?.closest('[data-form-widget]');
-  if (fields.length !== 1 || !widget || field.getAttribute('data-field-kind') !== 'text'
-      || !window.GraphdenFormWidgets?.[widget.dataset.formWidget]?.mount) return;
-  window.GraphdenFormWidgets[widget.dataset.formWidget].mount(widget, initial);
-  if (field.value !== initial) return;
-  const focused = document.activeElement === control;
-  const mirrorValidity = () => {
-    const invalid = control.getAttribute('aria-invalid');
-    if (invalid) field.setAttribute('aria-invalid', invalid);
-    else field.removeAttribute('aria-invalid');
-  };
-  const description = control.getAttribute('aria-describedby');
-  if (description) {
-    const previous = field.getAttribute('aria-describedby');
-    field.setAttribute('aria-describedby', previous ? previous + ' ' + description : description);
-  }
-  mirrorValidity();
-  const sync = () => {
-    control.value = field.value;
-    control.dispatchEvent(new Event('input', {bubbles: true}));
-  };
-  control.addEventListener('input', mirrorValidity);
-  root.addEventListener('input', sync);
-  root.addEventListener('change', sync);
-  modeButtons.push(...root.querySelectorAll('input, select, button, textarea'));
-  control.after(root);
-  control.hidden = true;
-  if (focused) field.focus();
-}
-
 let structuredRefinementId = 0;
-function structuredRefinementStatus(host, control, expectedType, kind) {
+function structuredRefinementStatus(host, control, expectedType, kind, nullOption) {
   const status = document.createElement('span');
   status.className = 'arg-value-edit-status';
   status.setAttribute('role', 'status');
   status.id = 'structured-refinement-' + (++structuredRefinementId);
   control.setAttribute('aria-describedby', status.id);
   const validate = () => {
+    status.hidden = !!nullOption?.checked;
+    if (status.hidden) {
+      control.removeAttribute('aria-invalid');
+      return null;
+    }
     const {value, error} = readStructuredValue(control, kind);
     const result = error ? {ok: false, message: error} : validateLiteralAgainstType(value, expectedType);
     if (result.ok) control.removeAttribute('aria-invalid');
@@ -398,6 +362,7 @@ function structuredRefinementStatus(host, control, expectedType, kind) {
   };
   host.appendChild(status);
   control.addEventListener('input', validate);
+  nullOption?.addEventListener('change', validate);
   validate();
   return validate;
 }
@@ -506,11 +471,12 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
           }
         }
       }
-      if (!ref && !compound && !nullOption && !scalar && expectedType?.[0] === 'refine'
+      const refinement = nullableKind ? dereferenceType(nonNullTypes[0]) : expectedType;
+      if (!ref && !compound && !scalar && refinement?.[0] === 'refine'
           && typeof validateLiteralAgainstType === 'function') {
-        validate = structuredRefinementStatus(host, control, expectedType, valueKind);
-        if (bindingId && valueKind === 'text' && typeof fetchValueForm === 'function') {
-          void installStructuredTextWidget(control, target, bindingId, modeButtons)
+        validate = structuredRefinementStatus(host, control, refinement, valueKind, nullOption);
+        if (bindingId && !nullOption?.checked && valueKind === 'text' && typeof fetchValueForm === 'function') {
+          void installStructuredTextWidget(control, target, bindingId, modeButtons, nullOption)
             .catch(() => { /* Keep the editable literal when a custom form cannot mount. */ });
         }
       }

@@ -85,8 +85,15 @@
                   compile/compile-prepared (fn [_]
                                              (throw (ex-info "Callable needs a reference first"
                                                              {:type :input/compile-rejected
+                                                              :address (:address field)
                                                               :code :supplied-callable-validation-required})))]
-      (is (= {:analysis analysis :runnable nil} (run/editor-input ctx {} root)))
+      (is (= {:analysis (assoc analysis ::run/open-callback? true) :runnable nil}
+             (run/editor-input ctx {} root)))
+      (with-redefs [compile/compile-prepared (fn [_]
+                                               (throw (ex-info "No public address"
+                                                               {:type :input/compile-rejected
+                                                                :code :supplied-callable-validation-required})))]
+        (is (nil? (run/editor-input ctx {} root))))
       (is (= #{root target program} @visited))
       (with-redefs [compile/compile-prepared identity]
         (is (true? (get-in (run/editor-input ctx {} root) [:analysis :compiled-input?]))))
@@ -102,7 +109,8 @@
         other (assoc field :edit-value "test2")
         invalid (assoc field :edit-value "invalid")
         hidden {:type t}
-        view {:occupied [field field other invalid hidden]}
+        nullable (assoc field :type [:union :null t])
+        view {:occupied [field nullable other invalid hidden (assoc nullable :edit-value nil)]}
         calls (atom [])]
     (with-redefs [forms/registry-pairs (fn [_ _] [[t "preview"]])
                   run/execute-presentations (fn [_ target args]
@@ -112,7 +120,7 @@
                                                 ["preview"]))]
       (let [result (repr/with-input-previews {} view)]
         (is (= [1 2] (mapv second @calls)))
-        (is (= [["span" {} "test1"] ["span" {} "test1"] ["span" {} "test2"] nil nil]
+        (is (= [["span" {} "test1"] ["span" {} "test1"] ["span" {} "test2"] nil nil nil]
                (mapv :literal-repr (:occupied result))))))
     (with-redefs [forms/registry-pairs (fn [_ _] (throw (ex-info "Unavailable" {})))]
       (is (= view (repr/with-input-previews {} view))))))

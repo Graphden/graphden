@@ -344,21 +344,30 @@
    :input {:theme {:type {:accent [:refine :text [:matches "^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})(?![\\s\\S])"]], :canvas-background [:refine :text [:matches "^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})(?![\\s\\S])"]]}, :description nil, :required false}, :coll {:type [:union :null [:list :any] [:map a :any] [:set :any]], :description "Map or vector to read from. Nil treated as empty. Values typed `:any` because real-world callers (records, mixed-element lists) are heterogeneous; only the map key type `a` is parametric.", :required true}, :key {:type :any, :description "Lookup key (or vector index).", :required true}, :default {:type :any, :description "Returned when the key is absent.", :required false}}
    :bind {:coll [:project [:theme]], :default [:value "#eff1f0"], :key [:value :canvas-background]}
    :configure {[:coll] {:type :app.ui-account-menu/_account-menu-theme}}}
-  {:name :theme-canvas-background :parent :core.refinements/color-const :return-type :core.refinements/color
-   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
-   :bind {:value [:ref :app.ui-account-menu/_theme-base-canvas-background]}
-   :public-names {[:value :theme] :theme}}
-  {:name :account-menu-hover :parent :core.refinements/color-const :return-type :core.refinements/color
-   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
-   :bind {:value [:ref :app.ui-account-menu/theme-canvas-background]}
-   :public-names {[:value :value :theme] :theme}}
+  {:name :_color-fallback :parent :core.logic/coalesce
+   :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}
+           :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}
+   :bind {}
+   :configure {[:value] {:type [:union :null :core.refinements/color]}}}
+  ;; Each local override leaves the inherited theme input available.
+  ;; Clearing the color restores the current theme without rebuilding any links.
+  {:name :theme-canvas-background :parent :_color-fallback :return-type :core.refinements/color
+   :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}
+           :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}
+   :bind {:value [:value nil], :default [:ref :app.ui-account-menu/_theme-base-canvas-background]}
+   :public-names {[:default :theme] :theme}}
+  {:name :account-menu-hover :parent :_color-fallback :return-type :core.refinements/color
+   :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}
+           :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}
+   :bind {:value [:value nil], :default [:ref :app.ui-account-menu/theme-canvas-background]}
+   :public-names {[:default :default :theme] :theme}}
   {:name :_theme-tokens :parent :zipmap
    :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
    :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-account-menu/theme-accent] [:ref :app.ui-account-menu/theme-canvas-background]]}], :keys [:list-builder {:tail :append-only, :items [[:value "--gd-flow"] [:value "--bg"]]}]}}
   {:name :_account-menu-tokens :parent :zipmap
    :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
    :bind {:vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-account-menu/account-menu-hover]]}], :keys [:list-builder {:tail :append-only, :items [[:value "--gd-account-menu-hover"]]}]}
-   :public-names {[:vals :item-0 :value :value :theme] :theme}}
+   :public-names {[:vals :item-0 :default :default :theme] :theme}}
   ;; These are the real common rows; the host inserts native gated/session/footer rows.
   {:name :settings-row :parent :hiccup
    :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
@@ -376,24 +385,24 @@
    :return-type :text-map
    :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
    :bind {:keys [:list-builder {:tail :append-only, :items [[:value "background-color"]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-account-menu/account-menu-hover]]}]}
-   :public-names {[:vals :item-0 :value :value :theme] :theme}}
+   :public-names {[:vals :item-0 :default :default :theme] :theme}}
   {:name :_account-menu-style :type {:selector :text :declarations :text-map}}
   {:name :_account-menu-hover-rule :parent :zipmap
    :return-type :_account-menu-style
    :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
    :bind {:keys [:list-builder {:tail :append-only, :items [[:value :selector] [:value :declarations]]}], :vals [:list-builder {:tail :append-only, :items [[:value "& .auth-menu-item:hover"] [:ref :app.ui-account-menu/account-menu-item-highlight]]}]}
-   :public-names {[:vals :item-1 :vals :item-0 :value :value :theme] :theme}}
+   :public-names {[:vals :item-1 :vals :item-0 :default :default :theme] :theme}}
   {:name :_account-menu-focus-rule :parent :zipmap
    :return-type :_account-menu-style
    :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
    :bind {:keys [:list-builder {:tail :append-only, :items [[:value :selector] [:value :declarations]]}], :vals [:list-builder {:tail :append-only, :items [[:value "& .auth-menu-item:focus-visible"] [:ref :app.ui-account-menu/account-menu-item-highlight]]}]}
-   :public-names {[:vals :item-1 :vals :item-0 :value :value :theme] :theme}}
+   :public-names {[:vals :item-1 :vals :item-0 :default :default :theme] :theme}}
   {:name :_account-menu-styles :list :_account-menu-style}
   {:name :account-menu-styles :parent :list
    :return-type :_account-menu-styles
    :input {:items {:type :sequence, :description "Items in order. Each can be a literal or a fn-ref.", :required true}}
    :bind {:items [:list-builder {:tail :append-only, :items [[:value {:selector "&", :declarations {"display" "contents"}}] [:value {:selector "& > .auth-menu-common", :declarations {"display" "contents"}}] [:ref :app.ui-account-menu/_account-menu-hover-rule] [:ref :app.ui-account-menu/_account-menu-focus-rule]]}]}
-   :public-names {[:items :item-3 :vals :item-1 :vals :item-0 :value :value :theme] [:project [:items :item-2 :vals :item-1 :vals :item-0 :value :value :theme]], [:items :item-2 :vals :item-1 :vals :item-0 :value :value :theme] :theme}}
+   :public-names {[:items :item-3 :vals :item-1 :vals :item-0 :default :default :theme] [:project [:items :item-2 :vals :item-1 :vals :item-0 :default :default :theme]], [:items :item-2 :vals :item-1 :vals :item-0 :default :default :theme] :theme}}
   {:name :account-menu-frame :parent :hiccup
    :input {:tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
    :bind {:attrs [:value {:role "menu", :class "auth-menu", :aria-label "Account and editor"}], :tag [:value "div"], :children [:list-builder {:tail :append-only, :items []}]}}
@@ -418,8 +427,8 @@
    :public-names {[:vals :item-1 :test :test :a :state] [:project [:vals :item-1 :test :else :a :state]], [:vals :item-2 :test :test :a :state] [:project [:vals :item-1 :test :else :a :state]], [:vals :item-2 :test :else :a :state] [:project [:vals :item-1 :test :else :a :state]], [:vals :item-1 :test :else :a :state] :state}}
   {:name :account-menu-view :parent :zipmap
    :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}, :theme {:type {:accent [:refine :text [:matches "^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})(?![\\s\\S])"]], :canvas-background [:refine :text [:matches "^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{4}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})(?![\\s\\S])"]]}, :description nil, :required false}, :state {:type {:phase :text, :active :int, :handled :bool}, :description nil, :required false}}
-   :bind {[:vals :item-3 :items :item-3 :vals :item-1 :vals :item-0 :value :value :theme] [:project [:theme]], [:vals :item-9 :vals :item-2 :test :else :a :state] [:project [:state]], [:vals :item-9 :vals :item-1 :test :test :a :state] [:project [:state]], [:vals :item-7 :vals :item-0 :value :theme] [:project [:theme]], [:vals :item-7 :vals :item-1 :value :theme] [:project [:theme]], [:vals :item-4 :state] [:project [:state]], [:vals :item-9 :vals :item-2 :test :test :a :state] [:project [:state]], :vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-account-menu/account-menu-frame] [:ref :app.ui-account-menu/_account-menu-common-rows] [:ref :app.ui-account-menu/account-menu-common-tree] [:ref :app.ui-account-menu/account-menu-styles] [:ref :app.ui-account-menu/account-menu-active-index] [:ref :app.ui-account-menu/account-menu-phase] [:ref :app.ui-account-menu/_account-menu-handled] [:ref :app.ui-account-menu/_theme-tokens] [:ref :app.ui-account-menu/_account-menu-tokens] [:ref :app.ui-account-menu/_account-menu-motion]]}], [:vals :item-5 :state] [:project [:state]], [:vals :item-6 :state] [:project [:state]], [:vals :item-9 :vals :item-1 :test :else :a :state] [:project [:state]], :keys [:list-builder {:tail :append-only, :items [[:value :frame] [:value :common-rows] [:value :common-tree] [:value :styles] [:value :active] [:value :phase] [:value :handled] [:value :theme-tokens] [:value :menu-tokens] [:value :motion]]}], [:vals :item-8 :vals :item-0 :value :value :theme] [:project [:theme]], [:vals :item-3 :items :item-2 :vals :item-1 :vals :item-0 :value :value :theme] [:project [:theme]]}
-   :alias-sources {:state {:path [:vals :item-4 :state], :shared true}, :theme {:path [:vals :item-7 :vals :item-1 :value :theme], :shared true}}
+   :bind {[:vals :item-3 :items :item-3 :vals :item-1 :vals :item-0 :default :default :theme] [:project [:theme]], [:vals :item-9 :vals :item-2 :test :else :a :state] [:project [:state]], [:vals :item-9 :vals :item-1 :test :test :a :state] [:project [:state]], [:vals :item-7 :vals :item-0 :value :theme] [:project [:theme]], [:vals :item-7 :vals :item-1 :default :theme] [:project [:theme]], [:vals :item-4 :state] [:project [:state]], [:vals :item-9 :vals :item-2 :test :test :a :state] [:project [:state]], :vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-account-menu/account-menu-frame] [:ref :app.ui-account-menu/_account-menu-common-rows] [:ref :app.ui-account-menu/account-menu-common-tree] [:ref :app.ui-account-menu/account-menu-styles] [:ref :app.ui-account-menu/account-menu-active-index] [:ref :app.ui-account-menu/account-menu-phase] [:ref :app.ui-account-menu/_account-menu-handled] [:ref :app.ui-account-menu/_theme-tokens] [:ref :app.ui-account-menu/_account-menu-tokens] [:ref :app.ui-account-menu/_account-menu-motion]]}], [:vals :item-5 :state] [:project [:state]], [:vals :item-6 :state] [:project [:state]], [:vals :item-9 :vals :item-1 :test :else :a :state] [:project [:state]], :keys [:list-builder {:tail :append-only, :items [[:value :frame] [:value :common-rows] [:value :common-tree] [:value :styles] [:value :active] [:value :phase] [:value :handled] [:value :theme-tokens] [:value :menu-tokens] [:value :motion]]}], [:vals :item-8 :vals :item-0 :default :default :theme] [:project [:theme]], [:vals :item-3 :items :item-2 :vals :item-1 :vals :item-0 :default :default :theme] [:project [:theme]]}
+   :alias-sources {:state {:path [:vals :item-4 :state], :shared true}, :theme {:path [:vals :item-7 :vals :item-1 :default :theme], :shared true}}
    :shared-order [:theme :state]}
   {:name :_account-query-input :type {:query :text}}
   {:name :_account-query-result :type {:label :text :branch-name :text}}

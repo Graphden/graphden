@@ -704,6 +704,8 @@ async function changeTourInput(page, owner, field, action, value, dialogTitle, p
   }
   if (action !== 'Remove') {
     const label = {Bind: 'Value for ', Edit: 'New value for ', Rename: 'New name for '}[action];
+    const nullable = dialog.getByRole('checkbox', {name: 'Use null', exact: true});
+    if (value !== null && await nullable.count() && await nullable.isChecked()) await nullable.uncheck();
     const json = await dialog.getByLabel('Value format for ' + field, {exact: true}).count();
     const control = dialog.getByLabel(label + field, {exact: true});
     if (typeof value === 'boolean' && !json) await control.selectOption(String(value));

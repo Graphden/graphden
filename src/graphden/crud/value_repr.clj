@@ -166,15 +166,23 @@
     (catch Exception _ {})))
 
 
+(defn- preview-domain
+  [type]
+  (if (and (types/union-type? type) (= 3 (count type)) (some #{:null} (rest type)))
+    (first (remove #{:null} (rest type)))
+    type))
+
+
 (defn with-input-previews
   "Render only literals already exposed for editing. Resolve registered
    renderers once per field type and run each in a bounded batch."
   [ctx view]
-  (let [key-of (juxt :type :edit-value)
-        entries (into [] (comp (filter #(and (string? (:edit-value %))
-                                             (types/refine-type? (:type %))
-                                             (valid-literal? (:type %) (:edit-value %))))
-                               (map key-of) (distinct) (take 64))
+  (let [key-of (juxt (comp preview-domain :type) :edit-value)
+        entries (into [] (comp (map key-of)
+                               (filter (fn [[t value]]
+                                         (and (string? value) (types/refine-type? t)
+                                              (valid-literal? t value))))
+                               (distinct) (take 64))
                       (:occupied view))]
     (if (empty? entries)
       view

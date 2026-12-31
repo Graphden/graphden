@@ -1043,7 +1043,7 @@
 (deftest real-account-menu-matches-jvm-and-json-input-boundary
   (let [loaded (native-packages/load-native ["web"])
         base-defs (select-keys (:base-fn-defs loaded)
-                               [:const :if :list :mod :get :assoc :equal? :count :zipmap :add :hiccup])
+                               [:const :if :list :mod :get :assoc :equal? :count :zipmap :add :coalesce :hiccup])
         type-defs (remove #(or (:parent %) (:parents %)) (:fn-defs loaded))
         refinements (native-packages/module-source "core" "refinements")
         color (first (filter #(= :color-const (:name %)) (:fns refinements)))
@@ -1056,7 +1056,7 @@
       (let [{:keys [graph ids]} (graph-of primitive-rows definitions)]
         (assert-differential! graph impls ids cases)))
     (doseq [local? [false true]]
-      (testing (if local? "local reference is explicitly replaced" "shared value reaches both real consumers")
+      (testing (if local? "local override preserves the shared fallback" "shared value reaches both real consumers")
         (let [edited (mapv (fn [definition]
                              (cond-> definition
                                (= :theme-canvas-background (:name definition))

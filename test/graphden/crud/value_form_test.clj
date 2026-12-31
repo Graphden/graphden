@@ -13,6 +13,7 @@
     [graphden.input.list-builder :as builder]
     [graphden.input.list-records :as lists]
     [graphden.packages.records.ids :as ids]
+    [graphden.packages.records.types :as records]
     [graphden.storage.protocol.core :as sp]
     [graphden.test-infra.exec-harness :as harness]
     [graphden.types.core :as types]))
@@ -184,6 +185,22 @@
           (is (= :int (vf/resolve-slot-effective-type
                         storage {:binding-id (:id b)})))))
 
+      (testing "nullable nominal assertions retain the checked refinement"
+        (let [slot (setup/create-slot! storage "item" :any)
+              owner (setup/create-base-fn! storage "optional-item")
+              constraint [:matches "^test.*"]
+              target (sp/create-entity storage :fn {:name "label" :parent-ids []
+                                                    :base-fn-id (get setup/primitive-fn-ids :text)
+                                                    :constraint constraint})
+              shape [:union :null :example/label]
+              row (records/nullable-assertion-row shape)
+              policy (sp/create-entity storage :fn (-> row (dissoc :kind)
+                                                       (assoc-in [:constraint 2] [:graphden.input/nominal (str (:id target))])))
+              binding (setup/create-input! storage (:id owner) [(:id slot)]
+                                           {:expression-kind "value" :value-present true :value nil
+                                            :type-override-fn-id (:id policy)})]
+          (is (= [:union :null [:refine :text constraint]]
+                 (vf/resolve-slot-effective-type storage {:binding-id (:id binding)})))))
       (testing "an explicit type-override pin wins over the slot's type"
         (let [slot (setup/create-slot! storage "n2" :int)
               fr   (setup/create-base-fn! storage "owner-2")

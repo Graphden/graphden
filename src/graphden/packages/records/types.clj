@@ -142,6 +142,16 @@
      :description nil}))
 
 
+(defn nullable-assertion-row
+  "A configured nullable domain needs an identity of its own. Unlike a
+   declaration, a binding policy has no separate rich field receipt."
+  [form]
+  (when (and (shapes/union-type? form) (= 3 (count form))
+             (some #{:null} (rest form)) (every? keyword? (rest form))
+             (not= (second form) (last form)))
+    (inline-type-row form)))
+
+
 (defn resolve-type-ref
   "Resolve a `:type T` reference in EDN to a fn-id. T is one of:
    - primitive keyword (e.g. `:int`) → primitive's fn-id

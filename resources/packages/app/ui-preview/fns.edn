@@ -13,10 +13,11 @@
    :input {:value {:type :any, :description "Value to return as-is.", :required true}}
    :bind {:value [:ref :app.ui-preview/selected-accent-color]}
    :public-names {[:value :else :test :a :state] [:project [:value :test :a :state]], [:value :test :a :state] :state}}
-  {:name :button-accent-color :parent :const :return-type :text
-   :input {:value {:type :any, :description "Value to return as-is.", :required true}}
-   :bind {:value [:ref :app.ui-preview/selected-accent-color]}
-   :public-names {[:value :test :a :state] :state, [:value :else :test :a :state] [:project [:value :test :a :state]]}}
+  {:name :button-accent-color :parent :core.logic/coalesce :return-type :text
+   :input {:value {:type :any, :description "Primary value, used when truthy; independent of the fallback's type.", :required true}
+           :default {:type :any, :description "Fallback used when value is nil or false, returned as is including nil.", :required true}}
+   :bind {:value [:value nil], :default [:ref :app.ui-preview/selected-accent-color]}
+   :public-names {[:default :test :a :state] :state, [:default :else :test :a :state] [:project [:default :test :a :state]]}}
   {:name :violet-color :parent :const :return-type :text
    :input {:value {:type :any, :description "Value to return as-is.", :required true}}
    :bind {:value [:value "#a78bfa"]}}
@@ -32,7 +33,7 @@
   {:name :theme-style :parent :zipmap
    :input {:keys {:type [:list k], :description "Vector of map keys.", :required true}, :vals {:type [:list v], :description "Vector of corresponding values.", :required true}}
    :bind {:keys [:list-builder {:tail :append-only, :items [[:value "--ui-accent"] [:value "--ui-button"] [:value "--ui-surface"] [:value "--ui-text"]]}], :vals [:list-builder {:tail :append-only, :items [[:ref :app.ui-preview/menu-accent-color] [:ref :app.ui-preview/button-accent-color] [:ref :app.ui-preview/surface-color] [:ref :app.ui-preview/text-color]]}]}
-   :public-names {[:vals :item-1 :value :else :test :a :state] [:project [:vals :item-0 :value :test :a :state]], [:vals :item-0 :value :test :a :state] :state, [:vals :item-0 :value :else :test :a :state] [:project [:vals :item-0 :value :test :a :state]], [:vals :item-1 :value :test :a :state] [:project [:vals :item-0 :value :test :a :state]]}}
+   :public-names {[:vals :item-1 :default :else :test :a :state] [:project [:vals :item-0 :value :test :a :state]], [:vals :item-0 :value :test :a :state] :state, [:vals :item-0 :value :else :test :a :state] [:project [:vals :item-0 :value :test :a :state]], [:vals :item-1 :default :test :a :state] [:project [:vals :item-0 :value :test :a :state]]}}
   {:name :menu-items :parent :const :return-type [:list :text]
    :input {:value {:type :any, :description "Value to return as-is.", :required true}}
    :bind {:value [:value ["Ocean" "Violet" "Amber"]]}}

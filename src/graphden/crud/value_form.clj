@@ -12,7 +12,8 @@
     [graphden.input.list-constructor-receipt :as receipt]
     [graphden.input.rows :as rows]
     [graphden.storage.protocol.core :as sp]
-    [graphden.types.core :as types]))
+    [graphden.types.core :as types]
+    [graphden.types.nominal :as nominal]))
 
 
 ;; =============================================================================
@@ -24,7 +25,15 @@
    type. nil id -> nil."
   [storage type-fn-id]
   (when type-fn-id
-    (tc/type-fn->rich-type storage (sp/read-entity storage :fn type-fn-id))))
+    (let [row (sp/read-entity storage :fn type-fn-id)
+          body (:constraint row)]
+      (if-let [target (when (and (nominal/structural-body? row)
+                                 (types/union-type? body) (= 3 (count body))
+                                 (some #{:null} (rest body)))
+                        (some nominal/nominal-id (rest body)))]
+        (when-let [domain (tc/type-fn->rich-type storage (sp/read-entity storage :fn target))]
+          (nominal/decode body {target domain} (constantly nil)))
+        (tc/type-fn->rich-type storage row)))))
 
 
 ;; --- nav-typed sequence items ------------------------------------------------

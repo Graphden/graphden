@@ -76,7 +76,7 @@ const branch = 'color-values-' + process.pid + '-' + Date.now().toString(36);
       assert(!await valueField(), 'the input is free after removal');
     };
     const source = await valueField();
-    assert(source?.['edit-ref']?.name === '_theme-base-canvas-background', 'the imported color source is selected');
+    assert(source?.['edit-value'] === null, 'the color starts with an empty override');
     await openInputs(page, root);
     await remove(source);
     const free = page.locator('.type-inline-host[data-structured-inputs]:visible').filter({has: button('Bind')});

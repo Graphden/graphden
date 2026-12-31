@@ -301,6 +301,12 @@
     :else []))
 
 
+(defn- assertion-type-id
+  [type names]
+  (or (:id (types/nullable-assertion-row type))
+      (types/resolve-type-ref type names)))
+
+
 (defn- local-policies
   "Resolve field annotations against the declaration, including explicit
    empty policies. Metadata on a bound input belongs to its writer."
@@ -322,7 +328,7 @@
             (let [row (cond-> {:kind :input-binding :id id :fn-id owner :scope-path [] :target-path target
                                :expression-kind nil :value-present false}
                         description (assoc :description description)
-                        type (assoc :type-override-fn-id (types/resolve-type-ref type names)))]
+                        type (assoc :type-override-fn-id (assertion-type-id type names)))]
               (assoc-in policies [:field-annotations path]
                         (assoc spec :target-path target :row (rows/normalize row))))))
         policies))
@@ -339,8 +345,9 @@
                        (when-not (or (rich/callable-shape? type) (rich/closed-callable-shape? type))
                          (reject! :unsupported-derived-configuration))
                        [(get-in source [:bind (first path)]) type]))
-        maps (filter format/callback-map? (map :type (vals (:configure source))))
-        rows (concat (mapcat types/inline-fn-type-rows-from-form maps)
+        domains (map :type (vals (:configure source)))
+        rows (concat (keep types/nullable-assertion-row domains)
+                     (mapcat types/inline-fn-type-rows-from-form (filter format/callback-map? domains))
                      (mapcat (comp types/inline-fn-type-rows-from-form second) assertions)
                      (mapcat (comp types/inline-fn-type-rows-from-form :type) (vals (:alias-sources source))))]
     {:rows (persisted/encode-rows (distinct rows) names (:namespace source))
@@ -478,7 +485,7 @@
                                     (range) aliases)}
               :resolve-config-type (fn [t]
                                      (when-not (format/configuration-type? t) (reject! :unsupported-derived-configuration))
-                                     {:type t :type-override-fn-id (types/resolve-type-ref t names)})
+                                     {:type t :type-override-fn-id (assertion-type-id t names)})
               :list-history (into {} (map (fn [{:keys [slot-id]}] [[slot-id] []])) members)
               :binding-id (fn [scope path]
                             (when-not (= scope [id []]) (reject! :unsupported-derived-scope))

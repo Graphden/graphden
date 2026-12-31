@@ -4,7 +4,7 @@ const {chromium} = require('playwright');
 const {execFileSync} = require('node:child_process');
 const path = require('node:path');
 const {assert, newContext, api, waitForServerHealthy, AUTH, BASE} = require('./edit-test-helpers');
-const {editBoundValue, removeUseSiteBinding, bindPlaceholderOn} = require('./tutorial-tour-helpers');
+const {changeTourInput} = require('./tutorial-tour-helpers');
 const {captureFixtureNamespaces, cleanupGraphFixture} = require('./ui-graph-fixture-cleanup');
 const branch = 'ui-theme-' + process.pid + '-' + Date.now().toString(36);
 
@@ -27,7 +27,7 @@ const branch = 'ui-theme-' + process.pid + '-' + Date.now().toString(36);
     await page.goto(BASE + '/' + query + '#' + prepared.namespace + '.accent-color');
     await page.waitForFunction(() => !!selectedFnId && graph.nodes.size > 0,
       null, {timeout: 120000});
-    await editBoundValue(page, '#22c55e');
+    await changeTourInput(page, 'accent-color', 'value', 'Edit', '#22c55e');
     await page.goto(prepared.url);
     await page.waitForFunction(() => !!window.uiGraphPreview,
       null, {timeout: 120000});
@@ -40,9 +40,7 @@ const branch = 'ui-theme-' + process.pid + '-' + Date.now().toString(36);
         'edited graph token feeds both consumers in ' + host);
     }
     await page.goto(BASE + '/' + query + '#' + prepared.namespace + '.button-accent-color');
-    await page.waitForSelector('.node-overlay[data-fn-name="selected-accent-color"]', {timeout: 120000});
-    await removeUseSiteBinding(page, 'selected-accent-color');
-    await bindPlaceholderOn(page, 'button-accent-color', 'value', 'literal', '#fb7185');
+    await changeTourInput(page, 'button-accent-color', 'value', 'Edit', '#fb7185');
     await page.goto(prepared.url);
     await page.waitForFunction(() => !!window.uiGraphPreview, null, {timeout: 120000});
     const localColors = await page.locator('#ui-preview-first [data-phase]').evaluate((element) => ({
@@ -50,12 +48,11 @@ const branch = 'ui-theme-' + process.pid + '-' + Date.now().toString(36);
       button: element.style.getPropertyValue('--ui-button'),
     }));
     assert(localColors.menu === '#22c55e' && localColors.button === '#fb7185',
-      'replacing one graph connection changes only that consumer: ' + JSON.stringify(localColors));
+      'a local override changes only the button: ' + JSON.stringify(localColors));
     await page.goto(BASE + '/' + query + '#' + prepared.namespace + '._menu-key-map');
-    await page.waitForSelector('.arg-value-editable', {timeout: 120000});
-    assert((await page.locator('.arg-value-editable').first().textContent()).includes('ArrowUp'),
-      'the graph exposes the first keyboard mapping as an editable value');
-    await editBoundValue(page, 'k');
+    const keys = ['ArrowUp', 'ArrowDown', 'Escape', 'Enter', ' '];
+    await changeTourInput(page, '_menu-key-map', 'keys', 'Remove');
+    await changeTourInput(page, '_menu-key-map', 'keys', 'Bind', ['k', ...keys.slice(1)]);
     await page.goto(prepared.url);
     await page.waitForFunction(() => !!window.uiGraphPreview, null, {timeout: 120000});
     const first = page.locator('#ui-preview-first');

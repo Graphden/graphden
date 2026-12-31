@@ -69,11 +69,11 @@
 
 
 (defn- expression
-  [bindings owner field]
-  (let [id (ids/binding-id owner field)
-        edge (get bindings id)
+  [direct owner field]
+  (let [[edge & others] (direct [owner [field]])
+        id (:id edge)
         target (:ref-fn-id edge)]
-    (when-not (and edge (= owner (:fn-id edge)) (empty? (:scope-path edge))) (reject!))
+    (when-not (and (uuid? id) (not (seq others))) (reject!))
     (cond-> (assoc edge :slot-id field)
       (= target (ids/uuid-v5 id "list-builder"))
       (assoc :ref-fn-id nil :list-append true ::builder target))))
@@ -190,8 +190,11 @@
         [operations arguments] (when (seq personal) (applications installed personal custom authorize! read! query!))
         _ (verify! (mapcat (:bindings installed) owners) inputs)
         by-id (index inputs)
+        ;; Editing can move a binding while retaining its identity.
+        ;; Resolve the approved slot by address after verifying every row.
+        direct (group-by (juxt :fn-id :target-path) (filter #(empty? (:scope-path %)) inputs))
         edges (vec (mapcat (fn [owner]
-                             (map (partial expression by-id owner)
+                             (map (partial expression direct owner)
                                   (get-in installed [:browser-inputs owner :fields]))) owners))
         builders (set (keep ::builder edges))
         generated (when (seq builders) (read! :fn builders))

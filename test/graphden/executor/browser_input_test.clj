@@ -10,7 +10,7 @@
   (let [[owner parent field extra type-id] (repeatedly 5 random-uuid)
         row {:id owner :input-type-fn-id type-id :parent-ids [parent]}
         descriptor {:id type-id}
-        id (ids/binding-id owner field)
+        id (random-uuid)
         edge {:id id :fn-id owner :expression-kind "value" :target-path [field]
               :scope-path [] :value-present true :value false}
         scoped (assoc edge :id (random-uuid) :scope-path [extra])
@@ -33,6 +33,14 @@
     (is (thrown? clojure.lang.ExceptionInfo (collect (constantly :bare-type) [edge scoped])))
     (is (thrown? clojure.lang.ExceptionInfo (input/check! installed (assoc-in graph [:bindings 0 :value] true))))
     (is (thrown? clojure.lang.ExceptionInfo (input/check! (dissoc installed :browser-inputs) graph)))))
+
+
+(deftest direct-expression-requires-an-unambiguous-root-address
+  (let [owner (random-uuid) field (random-uuid)
+        row {:id (random-uuid) :fn-id owner :target-path [field]}
+        lookup (fn [rows] (#'input/expression {[owner [field]] rows} owner field))]
+    (is (thrown? clojure.lang.ExceptionInfo (lookup [])))
+    (is (thrown? clojure.lang.ExceptionInfo (lookup [row (assoc row :id (random-uuid))])))))
 
 
 (deftest constructor-order-and-typed-projections-are-preserved

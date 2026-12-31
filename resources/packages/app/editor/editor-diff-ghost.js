@@ -55,24 +55,6 @@ function gdDiffGhostSubtree(branch, fnId) {
   return p;
 }
 
-function _gdGhostValue(lk, b) {
-  if (b['ref-fn-id']) {
-    const t = lk.fnMap.get(b['ref-fn-id']);
-    return { ref: b['ref-fn-id'], text: '→ ' + (t?.name ? ':' + t.name : '#' + String(b['ref-fn-id']).slice(0, 8)) };
-  }
-  const items = lk.itemsByBinding?.get(b.id);
-  if (items?.length) {
-    return { text: '[' + items.length + ' item' + (items.length === 1 ? '' : 's') + ']' };
-  }
-  if (b.value !== undefined && b.value !== null) {
-    let v;
-    try { v = typeof b.value === 'string' ? b.value : JSON.stringify(b.value); }
-    catch (_) { v = String(b.value); }
-    return { text: v.length > 28 ? v.slice(0, 27) + '…' : v };
-  }
-  return { text: '∅' };
-}
-
 // Cards of the ghost: root + the fns it refs, breadth-first, capped.
 function _gdGhostPlan(lk, rootId) {
   const cards = [];
@@ -84,15 +66,15 @@ function _gdGhostPlan(lk, rootId) {
     if (!fn) continue;
     const rows = [];
     const refs = [];
-    for (const b of (lk.bindingsByFn.get(id) || [])) {
-      const slot = lk.slotMap.get(b['slot-id']);
-      const v = _gdGhostValue(lk, b);
-      rows.push({ name: slot?.name || '?', text: v.text, ref: v.ref || null });
-      if (v.ref && !seen.has(v.ref)) { seen.add(v.ref); refs.push(v.ref); }
-      for (const it of (lk.itemsByBinding?.get(b.id) || [])) {
-        if (it['ref-fn-id'] && !seen.has(it['ref-fn-id'])) {
-          seen.add(it['ref-fn-id']); refs.push(it['ref-fn-id']);
-        }
+    // Only the compared subtree's public input can supply labels. Read-only
+    // projections disclose paths without values or target identities.
+    const input = fn['structured-input'];
+    if (input?.status === 'available') {
+      for (const field of input.occupied || input['bound-fields'] || []) {
+        const ref = field['edit-ref']?.id;
+        const text = structuredBindingLabel(field).text ?? 'Bound';
+        rows.push({name: field.path.join('.'), text, ref});
+        if (ref && !seen.has(ref)) { seen.add(ref); refs.push(ref); }
       }
     }
     const parents = (fn['parent-ids'] || [])

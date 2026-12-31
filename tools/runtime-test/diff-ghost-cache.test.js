@@ -32,6 +32,7 @@ const ctx = vm.createContext({
     return Promise.resolve({ ok: true, json: () => Promise.resolve({ fns: [{ id: 'f1', name: 'bar' }] }) });
   },
 });
+vm.runInContext(fs.readFileSync(path.join(EDITOR, 'editor-type-format.js'), 'utf8'), ctx);
 vm.runInContext(fs.readFileSync(path.join(EDITOR, 'editor-diff-ghost.js'), 'utf8'), ctx,
   { filename: 'editor-diff-ghost.js' });
 
@@ -51,6 +52,19 @@ const tick = () => new Promise((r) => setTimeout(r, 0));
   assert(calls.length === 1 && calls[0].headers['X-Graphden-Branch'] === 'feature',
     'branch header set: ' + JSON.stringify(calls[0]?.headers));
   assert(!('Authorization' in calls[0].headers), 'no hand-made bearer (the fetch wrap owns it)');
+
+  const compared = {fnMap: new Map([
+    ['root', {id: 'root', 'structured-input': {status: 'available', occupied: [
+      {path: ['options', 'value'], 'edit-value': null},
+      {path: ['source'], 'edit-ref': {id: 'child', name: 'producer'}},
+      {path: ['other'], 'edit-ref': {id: 'child', name: 'producer'}},
+    ]}}],
+    ['child', {id: 'child', 'structured-input': {status: 'available', 'bound-fields': [{path: ['secret']}]}}],
+  ])};
+  const cards = ctx._gdGhostPlan(compared, 'root');
+  assert(cards.length === 2 && cards[0].refs.length === 1, 'two paths sharing a reference produce one child card');
+  assert(cards[0].rows[0].name === 'options.value' && cards[0].rows[0].text === 'null', 'named path and explicit null');
+  assert(cards[1].rows[0].text === 'Bound' && !cards[1].rows[0].ref, 'restricted paths reveal no value or reference');
 
   console.log(' a success is cached per branch|fn');
   await ctx.gdDiffGhostSubtree('feature', 'f1');

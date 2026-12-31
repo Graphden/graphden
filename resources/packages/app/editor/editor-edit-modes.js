@@ -275,6 +275,7 @@ function enterArgValueEditMode(arg, anchorEl) {
   // Not offered on a list item (items share the slot's type).
   let chosenAs = '';
   const offerAs = isWideSlotType(expected);
+  let formReady = false;
   openInlineEditPopover({
     anchorEl,
     ariaLabel: 'Edit arg value',
@@ -326,15 +327,12 @@ function enterArgValueEditMode(arg, anchorEl) {
       status.className = 'arg-value-edit-status';
       root.appendChild(status);
 
-      // The backend resolves the slot type and serves the matching
-      // control as hiccup. If the endpoint is unreachable, fall back
-      // to a legacy single-line input so value-editing never breaks.
-      // Re-run whenever the "as:" choice changes — the form for the
-      // chosen type replaces the wide one, and the validator's
-      // expected type follows the choice.
+      // A missing form can also mean a protected input. Never substitute
+      // an untyped text field or submit a draft from a previous choice.
       let fetchSeq = 0;
       const load = () => {
         const seq = ++fetchSeq;
+        formReady = false;
         window.gdCode?.destroyWithin?.(host);
         host.replaceChildren(loading);
         fetchValueForm(arg, chosenAs || undefined).then((payload) => {
@@ -342,33 +340,28 @@ function enterArgValueEditMode(arg, anchorEl) {
           // is then detached from the document — or changed the choice.
           if (!root.isConnected || seq !== fetchSeq) return;
           if (!payload) {
-            makeLegacyControl(host, arg, expected, status);
+            loading.textContent = 'Could not load the value form. Reopen the editor to retry.';
             return;
           }
-          // Marker-typed slot (server-dispatched — the graph's
-          // value-form registry mapped the slot's marker type to the
-          // `secret-binding` widget; the editor knows no tag names):
-          // a NEW binding routes to the path+value popover that writes
-          // a resolver binding via POST /api/secret-bindings; an
-          // EXISTING secret binding (resolver present) reopens as the
-          // ROTATE form — path read-only, a new value — since editing
-          // the stored path as text would re-point the binding without
-          // touching the vault. A literal on a secret slot (auto-promote)
-          // keeps the plain control.
           if (formWidgetName(payload.form) === 'secret-binding') {
-            const bnd = arg['binding-id'] ? lookups?.bindingMap?.get(arg['binding-id']) : null;
-            if (!arg['binding-id']) {
-              enterSecretBindingEditMode(arg, anchorEl);
+            const fnId = arg['fn-id'];
+            const input = window.gdStructuredInputFor?.(fnId);
+            const bindingId = arg['binding-id'];
+            const field = input?.['vault-controls']?.find(row => bindingId
+              ? row['binding-id'] === bindingId
+              : !row['binding-id'] && row['slot-id'] && row['slot-id'] === arg['slot-id']);
+            if (!field || (arg['version-id'] && field['version-id'] !== arg['version-id'])) {
+              loading.textContent = 'Refresh the function and select an editable secret input.';
               return;
             }
-            if (bnd?.['resolver-fn-id']) {
-              enterSecretBindingEditMode(arg, anchorEl, { rotate: true, path: bnd.value });
-              return;
-            }
-            makeLegacyControl(host, arg, expected, status);
+            enterSecretBindingEditMode({...field, 'fn-id': fnId}, anchorEl, {
+              rotate: !!bindingId,
+              isCurrent: () => window.gdStructuredInputFor?.(fnId) === input,
+            });
             return;
           }
           renderValueForm(host, payload, { expected: chosenAs || expected, statusEl: status });
+          formReady = true;
         });
       };
       if (asSelect) {
@@ -379,6 +372,7 @@ function enterArgValueEditMode(arg, anchorEl) {
       return host;
     },
     async doSave(control) {
+      if (!formReady) return {ok: false, error: 'The value form is unavailable.'};
       // "JSON" is the wide type itself — a parse choice, not a narrowing.
       return saveFormValue(arg, control, { as: (chosenAs && chosenAs !== 'jsonb') ? chosenAs : '' });
     },
@@ -520,29 +514,6 @@ function enterSecretBindingEditMode(arg, anchorEl, opts) {
   });
 }
 
-
-// Legacy fallback control — a single text input, used ONLY when
-// `/api/value-form` is unreachable. It carries the same `data-*`
-// contract as a backend form-fn (`data-field-kind="any"` =
-// smart-parse) so `saveFormValue` collects it through the identical
-// path.
-function makeLegacyControl(host, arg, expected, statusEl) {
-  host.textContent = '';
-  const input = document.createElement('input');
-  input.type = 'text';
-  input.className = 'arg-value-edit-input';
-  input.setAttribute('data-form-field', '');
-  input.setAttribute('data-field-kind', 'any');
-  const v = arg.value;
-  input.value = (typeof v === 'string') ? v
-              : (v === null || v === undefined) ? ''
-              : JSON.stringify(v);
-  host.appendChild(input);
-  try { input.focus(); input.select(); } catch (_) {}
-  if (statusEl && expected && typeof installFormLiveValidation === 'function') {
-    installFormLiveValidation(host, expected, statusEl);
-  }
-}
 
 // Wrap the shared `extractResponseError` (editor-auth.js) with this
 // module's mutation-specific 401 message + offline-network fallback.

@@ -65,6 +65,30 @@ function boot(files) {
   const EDIT = [['web', 'runtime', 'graphden-popover.js'],
                 ['app', 'editor', 'editor-edit-modes.js']];
 
+  for (const payload of [null, {form: ['div', {'data-form-widget': 'secret-binding'}]}]) {
+    const {ctx, doc} = boot(EDIT);
+    const anchor = doc.createElement('button');
+    anchor.getBoundingClientRect = () => ({bottom: 10, left: 10});
+    ctx.expectedSlotType = () => 'text';
+    ctx.fetchValueForm = async () => payload;
+    const field = {'binding-id': 'bound', 'version-id': 'v2', path: ['secret']};
+    let input = {'vault-controls': [field]};
+    ctx.gdStructuredInputFor = () => input;
+    let rotation;
+    ctx.enterSecretBindingEditMode = (arg, el, opts) => { rotation = {arg, el, opts}; };
+    const arg = {'fn-id': 'owner', 'binding-id': 'bound', 'version-id': 'v1'};
+    ctx.enterArgValueEditMode(arg, anchor);
+    await flush();
+    assert(!rotation && !doc.querySelector('[data-form-field]'), 'missing or stale secret controls cannot expose plain text');
+    if (payload) {
+      ctx.enterArgValueEditMode({...arg, 'version-id': 'v2'}, anchor);
+      await flush();
+      assert(rotation?.opts.rotate && rotation.el === anchor && rotation.opts.isCurrent(), 'authorized version rotates in place');
+      input = null;
+      assert(!rotation.opts.isCurrent(), 'changing selection invalidates the rotation');
+    }
+  }
+
   console.log(' a throwing doSave re-enables Save / Cancel and says why');
   {
     const t = boot(EDIT);

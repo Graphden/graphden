@@ -112,7 +112,9 @@ function buildInlineTypeRow(label, rich, path, parentAncestors, editContext, occ
   const expandable = editContext?.inputDescriptor ? editContext.inputDescriptor.fields.length > 0 : isTypeExpandable(rich);
   const mark = expandable ? window.gdAppendTypeControlMark(chip,
     expandedTypePaths.has(path) ? '▾' : '▸') : null;
-  const display = () => ({label: inlineTypeLabel(rich), title: 'Type: ' + formatTypeHumanReadable(rich)});
+  const display = () => occupied
+    ? {label: inlineTypeLabel(rich)}
+    : {label: inlineTypeLabel(rich), title: 'Type: ' + formatTypeHumanReadable(rich)};
   let body;
   if (occupied) {
     const host = document.createElement('span');

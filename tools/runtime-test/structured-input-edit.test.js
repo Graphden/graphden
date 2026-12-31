@@ -8,6 +8,35 @@ const vm = require('node:vm');
 const source = fs.readFileSync(path.join(__dirname,
   '../../resources/packages/app/editor/editor-edit-structured-input.js'), 'utf8');
 
+// Exercise the real passive projection on initial render and repaint.
+{
+  const {createDocument} = require('./mini-dom');
+  const seen = [];
+  let repaint;
+  const ctx = vm.createContext({
+    document: createDocument(), inlineTypeLabel: String, formatTypeHint: String,
+    formatTypeHumanReadable: String, isTypeExpandable: () => false,
+    window: {
+      gdCanvasTypeStructureGraph: {bind(_owner, callback) { repaint = callback; }},
+      gdCreatePassiveCanvas({projection}) {
+        return {mount(_owner, _host, surface, facts) {
+          const update = data => seen.push(projection(surface, data).label);
+          update(facts);
+          return {update};
+        }};
+      },
+    },
+  });
+  for (const asset of ['canvas-values-graph', 'type-expand-render']) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname,
+      '../../resources/packages/app/editor/editor-' + asset + '.js'), 'utf8'), ctx);
+  }
+  const row = ctx.buildInlineTypeRow('', 'text', '/bound', null, {}, true);
+  assert.equal(row.querySelector('.arg-type-chip').title, 'Type: text');
+  repaint();
+  assert.deepEqual(seen, ['text', 'text']);
+}
+
 async function checkRefreshFence() {
   const {createDocument} = require('./mini-dom');
   const document = createDocument();

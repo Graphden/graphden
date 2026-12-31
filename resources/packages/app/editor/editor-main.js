@@ -276,6 +276,7 @@ async function ensureSubtreeFor(fnId) {
     graphData['structured-input'] = input;
     _subtreeRootId = fnId;
     syncKnownFnsIntoGraph();
+    window.gdInspectorSubtreeReady?.(fnId);
     return true;
   })();
   _subtreeFetchInFlight.set(fnId, p);

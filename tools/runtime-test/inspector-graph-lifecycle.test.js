@@ -44,6 +44,21 @@ const click = tab => doc.getElementById('gd-insp-chrome-host').dispatch('click',
   reply(newBindings, '<p>new bindings</p>'); await flush();
   reply(oldBindings, '<p>old bindings</p>'); await flush();
   assert.equal(doc.getElementById('gd-insp-detail').innerHTML, '<p>new bindings</p>');
+  const mounts = [];
+  const beforeSubtree = requests.length;
+  ctx.gdStructuredInputFor = () => ({status: 'available'});
+  ctx.gdMountInspectorInputs = (host, id) => {
+    host.dataset.inspectorInputs = id;
+    mounts.push(id);
+    return true;
+  };
+  ctx.gdInspectorSubtreeReady('B');
+  ctx.gdInspectorSubtreeReady('A');
+  ctx.gdInspectorSubtreeReady('A');
+  assert.deepEqual(mounts, ['A'], 'a late subtree fills only its own tab once');
+  assert.equal(requests.length, beforeSubtree, 'subtree arrival reuses the pending detail read');
+  delete ctx.gdStructuredInputFor;
+  delete ctx.gdMountInspectorInputs;
   const priorChildren = [...body.children]; const priorRequests = requests.length;
   ctx.gdInspectorShowRuns('A', {preselectOnly: true});
   assert.deepEqual(body.children, priorChildren);

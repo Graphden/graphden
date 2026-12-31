@@ -137,6 +137,26 @@
       }).finally(request.finish);
   }
 
+  function removeArgumentSummary(host) {
+    const first = host.querySelector('.gd-insp-detail')?.children[0];
+    if (first?.classList.contains('gd-insp-sec')) first.remove();
+  }
+
+  // Hash navigation may select the tab before the subtree arrives.
+  // Mount only into the still-selected card, without refetching its detail.
+  function mountBindingInputs(fnId) {
+    if (currentFn?.id !== fnId || !window.gdStructuredInputFor?.(fnId)) return;
+    const detail = document.getElementById('gd-insp-detail');
+    const body = document.getElementById('gd-insp-tabbody');
+    if (!body || !detail || detail.parentNode !== body || body.querySelector('[data-inspector-inputs]')) return;
+    const inputs = document.createElement('div');
+    inputs.className = 'gd-insp-sec';
+    inputs.dataset.inspectorInputs = '';
+    body.insertBefore(inputs, detail);
+    if (!window.gdMountInspectorInputs?.(inputs, fnId)) inputs.remove();
+    else removeArgumentSummary(detail);
+  }
+
   function renderInspTab(fnId, fn, tab, intent = {}) {
     const body = document.getElementById('gd-insp-tabbody');
     if (!body) return;
@@ -159,13 +179,7 @@
     if (tab === 'bindings') {
       body.innerHTML = '<div id="gd-insp-detail" class="gd-insp-detail-host">'
         + '<div class="gd-insp-runs-loading">Loading bindings…</div></div>';
-      if (window.gdStructuredInputFor?.(fnId)) {
-        const inputs = document.createElement('div');
-        inputs.className = 'gd-insp-sec';
-        inputs.dataset.inspectorInputs = '';
-        body.prepend(inputs);
-        if (!window.gdMountInspectorInputs?.(inputs, fnId)) inputs.remove();
-      }
+      mountBindingInputs(fnId);
       gdLoadInspectorDetail(fnId);
       return;
     }
@@ -218,7 +232,7 @@
           // The first section of _insp-detail-full is the slot argument
           // surface. A structured subtree already supplied the checked rows.
           if (host.parentElement?.querySelector('[data-inspector-inputs]')) {
-            host.querySelector('.gd-insp-detail > .gd-insp-sec:first-child')?.remove();
+            removeArgumentSummary(host);
           }
           // One type notation everywhere: re-render the partial's
           // raw-EDN type strings through formatTypeHint (raw kept
@@ -298,6 +312,7 @@
       }).finally(request.finish);
   }
 
+  window.gdInspectorSubtreeReady = mountBindingInputs;
   window.gdInspectorRender = gdInspectorRender;
   window.gdInspectorShowRuns = function gdInspectorShowRuns(fnId, opts) {
     window.gdInspectorGraph.preset('stats');

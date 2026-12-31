@@ -466,19 +466,33 @@
     (catch clojure.lang.ExceptionInfo error (rejection error) nil)))
 
 
+(defn- template-parameters
+  "Collect open types carried by selectors, lists and their callbacks.
+   Other concrete fields must pass the ordinary contract checks."
+  [t]
+  (cond
+    (= :null t) []
+    (or (= :any t) (types/type-var? t)) [t]
+    (types/list-type? t) (recur (types/list-elem t))
+    (types/union-type? t) (mapcat template-parameters (types/union-members t))
+    (types/fn-type? t) (mapcat template-parameters (cons (types/fn-ret t) (vals (types/fn-args t))))
+    :else [::concrete]))
+
+
 (defn- parameter-template?
-  "A pure selector can return one of its input type variables. Its open
-   signature describes a template, never a validator for a Run request."
+  "A pure generic declaration can be specialized by editing the child.
+   Every result parameter must originate in its fields. A broad carrier
+   cannot stand in for a named type variable or vice versa."
   [{:keys [args return effects]} {:keys [fields]}]
-  (let [members (fn [t] (if (types/union-type? t) (types/union-members t) [t]))
-        inputs (mapcat members (vals args))
-        variables (set (filter types/type-var? inputs))
-        outputs (members return)]
-    (and (= #{} effects) (seq variables)
-         (= args (into {} (map (juxt :name :type)) fields))
-         (every? #(or (= :null %) (types/type-var? %)) inputs)
-         (every? #(or (= :null %) (contains? variables %)) outputs)
-         (= variables (set (filter types/type-var? outputs))))))
+  (and (= #{} effects)
+       (= args (into {} (map (juxt :name :type)) fields))
+       (not (types/type-any? types/fn-type? return))
+       (let [inputs (into #{} (mapcat template-parameters) (vals args))
+             outputs (set (template-parameters return))]
+         (and (seq outputs) (not (contains? inputs ::concrete))
+              (or (not (contains? inputs :any)) (= #{:any} inputs))
+              (every? inputs outputs)
+              (every? types/well-formed? (cons return (vals args)))))))
 
 
 (defn- template-fields

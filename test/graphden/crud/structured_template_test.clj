@@ -32,7 +32,9 @@
     (doseq [t ['a :any [:list :any]]]
       (is (check t :text #{}))
       (is (thrown? clojure.lang.ExceptionInfo (check t :text #{:env})))
-      (is (thrown? clojure.lang.ExceptionInfo (check t :any #{})))
+      (if (= t 'a)
+        (is (thrown? clojure.lang.ExceptionInfo (check t :any #{})))
+        (is (check t :any #{})))
       (is (thrown? clojure.lang.ExceptionInfo (#'run/check-input-contract! t))))
     (is (thrown? clojure.lang.ExceptionInfo (check 'a 'b #{})))))
 
@@ -74,3 +76,16 @@
       (is (template t))
       (is (thrown? clojure.lang.ExceptionInfo (template :text)))
       (is (thrown? clojure.lang.ExceptionInfo (#'run/check-input-contract! t))))))
+
+
+(deftest open-templates-project-only-declared-parameters
+  (let [args '{:transform [:fn {:entry t} r] :values [:union :null [:list t]]}
+        check (fn [result effects]
+                (#'run/check-template!
+                 {:args args :return result :effects effects :execution #{:jvm-server}}
+                 {:type args :fields (mapv (fn [[k t]] {:name k :type t}) args)}))]
+    (is (check '[:list r] #{}))
+    (is (thrown? clojure.lang.ExceptionInfo (check '[:list undeclared] #{})))
+    (is (thrown? clojure.lang.ExceptionInfo (check '[:list r] #{:network})))
+    (is (thrown? clojure.lang.ExceptionInfo (check '[:secret r] #{})))
+    (is (thrown? clojure.lang.ExceptionInfo (#'run/check-input-contract! '[:list r])))))

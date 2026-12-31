@@ -1,5 +1,5 @@
 ;; The two mounts supply one state and one event per invocation.
-[ {:name :preview-update :parent :app.ui-preview/menu-update
+[{:name :preview-update :parent :app.ui-preview/menu-update
   :input {:test {:type :any, :description "Truthy/falsy expression.", :required true}, :then {:type :any, :description "Returned when test is truthy.", :required true}, :else {:type :any, :description "Returned when test is falsy. Defaults to nil.", :required false}
           :event {:type {:kind :text, :key :text, :index :int}, :required false}, :state {:type {:phase :text, :active :int, :selected :int}, :required false}}
   :bind {[:else :else :else :else :else :else :else :else :state] [:project [:state]]

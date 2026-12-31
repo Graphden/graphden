@@ -278,7 +278,7 @@
        (log/debug "Full table scan query (no where clause)" {:entity-name entity-name}))
      (util/with-sql-error-handling "Database error" :query-entities {:entity-name entity-name :where where :opts opts}
                                    (let [rows (util/exec-read! ds plan {:quoted true})
-                                         records (mapv #(codec/row->entity % fields) rows)]
+                                         records (codec/rows->entities rows fields)]
                                      (if (and fields (junction/has-ref-many? fields))
                                        (junction/populate-ref-many-fields ds entity-name records fields)
                                        records))))))
@@ -345,9 +345,7 @@
                                     {:entity-name entity-name}
                                     (let [rows (util/exec-read! ds query {:quoted true})]
                                       (bounded/check-candidate-count! rows max-candidates)
-                                      (with-meta (mapv #(codec/row->entity %
-                                                                           (select-keys identity-fields [:id :org-id]))
-                                                       rows)
+                                      (with-meta (codec/rows->entities rows (select-keys identity-fields [:id :org-id]))
                                         {::sp/candidate-count (count rows)}))))))
 
 
@@ -382,7 +380,7 @@
                                   {:entity-name entity-name :where where
                                    :group-cols group-cols}
                                   (let [rows (util/exec-read! ds plan {:quoted true})
-                                        records (mapv #(codec/row->entity % fields) rows)]
+                                        records (codec/rows->entities rows fields)]
                                     (if (and fields (junction/has-ref-many? fields))
                                       (junction/populate-ref-many-fields ds entity-name records fields)
                                       records)))))
@@ -494,7 +492,7 @@
                                          ;; names such as "any" and "text" are text even when they
                                          ;; coincide with a value-kind enum.
                                          text-fields (when (#{:fn :slot} entity-name) (select-keys fields [:name]))
-                                         records (mapv #(codec/row->entity % text-fields) rows)
+                                         records (codec/rows->entities rows text-fields)
                                          populated (if (and fields (junction/has-ref-many? fields))
                                                      (junction/populate-ref-many-fields ds entity-name records fields)
                                                      records)]

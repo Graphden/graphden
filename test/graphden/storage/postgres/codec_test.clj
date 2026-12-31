@@ -443,3 +443,17 @@
     (doseq [table tables]
       (is (= literal (roundtrip index table))))
     (is (= {:Content-Type "text/plain" :id (str (:id literal))} (roundtrip index :unrelated)))))
+
+
+(deftest result-columns-are-local-to-each-query
+  (let [id (random-uuid)
+        row {:id id :fn_id id :value_present false :ref_fn_id nil
+             :target_path (make-pgobject "jsonb" "[]") :expression_kind "value"}
+        other {"fn_id" id :public_name "name" :value_present true}
+        fields input-schema/binding-fields]
+    (doseq [batch [[] [row] [row row] [row other nil {}] [other row]]]
+      (is (= (mapv #(codec/row->entity % fields) batch) (codec/rows->entities batch fields))))
+    (let [values [{:some_column "fn_ref"} {:some_column "fn_ref"}]]
+      (doseq [type [:enum :text]]
+        (let [schema {:some-column {:type type}}]
+          (is (= (mapv #(codec/row->entity % schema) values) (codec/rows->entities values schema))))))))

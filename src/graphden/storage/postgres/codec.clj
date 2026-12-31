@@ -391,3 +391,20 @@
   ([row field-specs]
    (when row
      (decode-row row field-specs))))
+
+
+(defn rows->entities
+  "Decode a JDBC result using one column mapping per query. Iterate the
+   actual row so a missing column stays absent and a SQL NULL stays nil."
+  [rows field-specs]
+  (if (next rows)
+    (let [codec @default-codec
+          column (fn [key]
+                   (let [field (util/snake->kw (name key))]
+                     [field (get field-specs field)]))
+          columns (into {} (map (juxt identity column)) (keys (first rows)))
+          decode (fn [result key value]
+                   (let [[field spec] (or (get columns key) (column key))]
+                     (assoc! result field (sp/decode-value codec value spec))))]
+      (mapv #(when % (persistent! (reduce-kv decode (transient {}) %))) rows))
+    (mapv #(row->entity % field-specs) rows)))

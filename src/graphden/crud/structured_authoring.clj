@@ -55,7 +55,9 @@
 
 (defn- extension-contract?
   "Check the inherited declaration independently of the saved values.
-   Walk only the authorized snapshot and verify the original donor."
+   Walk only the authorized snapshot and verify the original donor.
+   Return declarations and callback parameters do not change the inherited
+   input identity. The compiler checks the signature before extension."
   [ctx frozen parent]
   (let [input (get-in frozen [:fns parent :input-type-fn-id])
         [base & derived] (try
@@ -68,7 +70,7 @@
                    (let [{:keys [parent-ids input-type-fn-id] :as row} (get-in frozen [:fns id])]
                      (and (seq parent-ids) (= input input-type-fn-id)
                           (not (owned/owned-fn-id? id))
-                          (not-any? #(some? (get row %)) [:base-fn-id :return-type-fn-id :constraint :lambda-params])
+                          (not-any? #(some? (get row %)) [:base-fn-id :constraint])
                           (empty? (get-in frozen [:members id])))))
                  derived)
          (= input (get-in frozen [:fns base :input-type-fn-id]))

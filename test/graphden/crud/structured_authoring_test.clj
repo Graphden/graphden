@@ -80,6 +80,16 @@
     (is (nil? (:extend-namespace-id donor-view)))
     (is (<= 200 (:status created) 299) (pr-str created))
     (is (<= 200 (:status numeric) 299) (pr-str numeric))
+    (testing "a checked return declaration and branch-local policy preserve the donor input"
+      (let [owner (first (sp/query-entities storage :fn {:name "ceil-child"}))
+            result-type (:return-type-fn-id (sp/read-entity storage :fn ceil))]
+        (is (uuid? result-type))
+        (sp/update-entity storage :fn (:id owner) {:return-type-fn-id result-type})
+        (sp/update-entity storage :fn (:id owner) {:branch-local? true})
+        (let [response (extend-native app token "declared-child" (:id owner))]
+          (is (<= 200 (:status response) 299) (pr-str response))
+          (is (= (:input-type-fn-id owner)
+                 (:input-type-fn-id (first (sp/query-entities storage :fn {:name "declared-child"}))))))))
     (is (= input (:input-type-fn-id (sp/read-entity storage :fn child))))
     (testing "a diamond keeps one input identity and rejects conflicting implementations"
       (is (<= 200 (:status (extend-native app token "profile-sibling" parent)) 299))

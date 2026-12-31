@@ -226,3 +226,21 @@
                      (assoc-in view [:bindings new :id] (random-uuid))]]
       (is (= :occupied (try (input-storage/validate-view! changed)
                             (catch clojure.lang.ExceptionInfo error (:code (ex-data error)))))))))
+
+
+(deftest inherited-rows-are-normalized-once-before-occupancy
+  (let [[parent input id] (repeatedly 3 random-uuid)
+        children (repeatedly 64 random-uuid)
+        view {:fns (into {parent {:id parent :input-type-fn-id input} input {:id input}}
+                         (map (fn [child] [child {:id child :parent-ids [parent] :input-type-fn-id input}])) children)
+              :fields {} :members {input []}
+              :bindings {id {:id id :fn-id parent :scope-path [] :target-path []
+                             :expression-kind "value" :value-present true :value nil}}}
+        calls (atom 0)
+        normalize rows/normalize]
+    (with-redefs [rows/normalize (fn [row] (swap! calls inc) (normalize row))]
+      (is (= view (input-storage/validate-view! view)))
+      (is (= 1 @calls)))
+    (is (= :invalid-expression
+           (try (input-storage/validate-view! (assoc-in view [:bindings id :value-present] false))
+                (catch clojure.lang.ExceptionInfo error (:code (ex-data error))))))))

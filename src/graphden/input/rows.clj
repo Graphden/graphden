@@ -99,28 +99,43 @@
   (some? (:expression-kind row)))
 
 
-(defn state
-  "Build occupancy keyed by owner/use scope and field path. Metadata alone
-   does not occupy a field. Reuse the stage-one overlap and origin laws."
+(defn- normalized-state
   [rows]
   ;; Overlap and binding identity are local to one use. Comparing all
   ;; unrelated scopes while folding a large import makes the walk quadratic.
   (let [scopes (reduce
-                 (fn [groups raw]
-                   (let [{:keys [fn-id scope-path target-path id] :as row} (normalize raw)]
-                     (if-not (occupied? row)
-                       groups
-                       (let [scope [fn-id scope-path]
-                             entry {:binding-id id
-                                    :expression (select-keys row [:expression-kind :value :value-present
-                                                                  :ref-fn-id :resolver-fn-id
-                                                                  :projection-scope-path :projection-path])}]
-                         (assoc groups scope
-                                (input/merge-bindings (get groups scope {}) {[scope target-path] entry}))))))
+                 (fn [groups {:keys [fn-id scope-path target-path id] :as row}]
+                   (if-not (occupied? row)
+                     groups
+                     (let [scope [fn-id scope-path]
+                           entry {:binding-id id
+                                  :expression (select-keys row [:expression-kind :value :value-present
+                                                                :ref-fn-id :resolver-fn-id
+                                                                :projection-scope-path :projection-path])}]
+                       (assoc groups scope
+                              (input/merge-bindings (get groups scope {}) {[scope target-path] entry})))))
                  {} rows)]
     (if (= 1 (count scopes))
       (first (vals scopes))
       (into {} cat (vals scopes)))))
+
+
+(defn state
+  "Build occupancy keyed by owner/use scope and field path. Metadata alone
+   does not occupy a field. Reuse the stage-one overlap and origin laws."
+  [rows]
+  (normalized-state (map normalize rows)))
+
+
+(defn check-inherited-occupancy!
+  "Check already normalized rows in the receiving owner's scope. Metadata
+   and a single occupied address cannot collide. The original owner and
+   expression shape must have been validated before combining ancestors."
+  [owner normalized]
+  (let [occupied (filter occupied? normalized)]
+    (when (next occupied)
+      (normalized-state (map #(assoc % :fn-id owner) occupied))))
+  nil)
 
 
 (defn display-slot-id

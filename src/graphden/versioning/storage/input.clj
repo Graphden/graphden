@@ -222,7 +222,7 @@
                            (input/paths-overlap? (:target-path seal) (:target-path row)))]
           (reject! :terminal-seal))
         (let [effective (callback-map/effective-action-rows view fn-id inherited own)]
-          (rows/state (map #(assoc % :fn-id fn-id) effective)))))
+          (rows/check-inherited-occupancy! fn-id effective))))
     snapshot))
 
 

@@ -7,7 +7,7 @@ Protocols, rows, traversal, and change notifications.
 
 after: executor
 
-[[file:index.org][index]] · ~73 min
+[[file:index.org][index]] · ~74 min
 
 * 1. extend-builder
 :PROPERTIES:
@@ -64,13 +64,13 @@ Locks the target database, refuses an occupied graph and installs the verified r
 :PROPERTIES:
 :CUSTOM_ID: storage/validate-view!
 :FILE: src/graphden/versioning/storage/input.clj
-:LINE: 191
-:MINS: 2.9
+:LINE: 195
+:MINS: 3.1
 :END:
 
 Checks scoped field paths, occupied prefixes and public name collisions, including inherited rows. The writer and merge transaction call this validator under locks. The input analyzer checks recursive reference availability and callable types.
 
-- source :: [[file:../../../src/graphden/versioning/storage/input.clj::(defn validate-view!][src/graphden/versioning/storage/input.clj:191]]
+- source :: [[file:../../../src/graphden/versioning/storage/input.clj::(defn validate-view!][src/graphden/versioning/storage/input.clj:195]]
 - see also :: [[file:types.org::#types/remaining-input][remaining-input]]
 
 * 6. Storage

@@ -210,13 +210,13 @@ The editor root endpoint reads the ordinary root HOF binding from its server-own
 :PROPERTIES:
 :CUSTOM_ID: editor/createRuntime
 :FILE: resources/packages/app/ui-preview/browser-runtime.js
-:LINE: 570
-:MINS: 16.4
+:LINE: 583
+:MINS: 16.8
 :END:
 
 Creates the bounded browser interpreter for that plan. Each entry invocation has lazy argument reads, memoized calls, and an operation limit; unsupported primitives fail. This backend supports a small part of the graph vocabulary, separate from the JVM executor. ~editor-shell-menu-graph.js~ and ~editor-fn-picker-graph.js~ connect shipped plans to real controls; native host code retains authentication, search, type verdicts, authorized actions, and focus. [[file:glossary.org::#term/authority][Authority]] is separate from backend support. An explicit [[file:glossary.org::#term/server-call][server-call]] uses a checked asynchronous boundary; it does not export the server implementation into this interpreter.
 
-- source :: [[file:../../../resources/packages/app/ui-preview/browser-runtime.js::  function createRuntime(plan, {operationLimit = 10000, valueNodeLimit = 50000, serverCall} = {}) {][resources/packages/app/ui-preview/browser-runtime.js:570]]
+- source :: [[file:../../../resources/packages/app/ui-preview/browser-runtime.js::  function createRuntime(plan, {operationLimit = 10000, valueNodeLimit = 50000, serverCall} = {}) {][resources/packages/app/ui-preview/browser-runtime.js:583]]
 - see also :: [[file:editor.org::#editor/mount][mount]], [[file:editor.org::#editor/pickerArrange][pickerArrange]]
 - referenced from :: [[file:editor.org::#editor/export-plan][export-plan]], [[file:editor.org::#editor/export-current][export-current]], [[file:editor.org::#editor/renderRecentFns][renderRecentFns]], [[file:editor.org::#editor/mount][mount]], [[file:editor.org::#editor/mountCanvasBody][mountCanvasBody]], [[file:editor.org::#editor/format][format]], [[file:editor.org::#editor/mountCatalog][mountCatalog]], [[file:editor.org::#editor/openTutorialMenu][openTutorialMenu]]
 
@@ -422,13 +422,13 @@ The current root card opens the server's remaining input projection in the exist
 :PROPERTIES:
 :CUSTOM_ID: editor/openStructuredInputPopover
 :FILE: resources/packages/app/editor/editor-edit-structured-input.js
-:LINE: 408
-:MINS: 12.4
+:LINE: 370
+:MINS: 12.5
 :END:
 
 Uses the shared inline popover to bind, edit, remove or rename an input confirmed by the current subtree. Edit preloads the stored literal or function reference. The field type determines which JSON values need wire tags. Edit and removal compare the displayed version with the preview. The editor repeats the command with its preview basis, then reloads the graph. A refused proposal keeps the draft in the popover.
 
-- source :: [[file:../../../resources/packages/app/editor/editor-edit-structured-input.js::function openStructuredInputPopover(anchorEl, target, action, field, draft = {}) {][resources/packages/app/editor/editor-edit-structured-input.js:408]]
+- source :: [[file:../../../resources/packages/app/editor/editor-edit-structured-input.js::function openStructuredInputPopover(anchorEl, target, action, field, draft = {}) {][resources/packages/app/editor/editor-edit-structured-input.js:370]]
 - see also :: [[file:editor.org::#editor/appendStructuredInputStrip][appendStructuredInputStrip]], [[file:crud.org::#crud/with-plan][with-plan]], [[file:editor.org::#editor/loadGraphData][loadGraphData]]
 - same file :: [[file:editor.org::#editor/structuredJsonCommand][structuredJsonCommand]], [[file:editor.org::#editor/structuredJsonDraft][structuredJsonDraft]], [[file:editor.org::#editor/structuredScalarControl][structuredScalarControl]]
 - referenced from :: [[file:editor.org::#editor/structuredJsonCommand][structuredJsonCommand]], [[file:editor.org::#editor/structuredScalarControl][structuredScalarControl]], [[file:editor.org::#editor/loadGraphData][loadGraphData]]
@@ -437,13 +437,13 @@ Uses the shared inline popover to bind, edit, remove or rename an input confirme
 :PROPERTIES:
 :CUSTOM_ID: editor/structuredJsonCommand
 :FILE: resources/packages/app/editor/editor-edit-structured-input.js
-:LINE: 163
+:LINE: 160
 :MINS: 5.3
 :END:
 
 A UUID and a string look alike in JSON. A request header also needs a text key where a record would use a keyword. Follow the declared types down the draft to see when the editor encodes the whole value. Bind, Edit and Run use the same conversion for dictionaries and lists. Repeat a run with a list of records and check that each UUID reopens as a string in the JSON draft and returns to a UUID on submission. For a set, enter a JSON array. The editor tags the set and checks for repeated members after converting the elements.
 
-- source :: [[file:../../../resources/packages/app/editor/editor-edit-structured-input.js::function structuredJsonCommand(value, type) {][resources/packages/app/editor/editor-edit-structured-input.js:163]]
+- source :: [[file:../../../resources/packages/app/editor/editor-edit-structured-input.js::function structuredJsonCommand(value, type) {][resources/packages/app/editor/editor-edit-structured-input.js:160]]
 - see also :: [[file:editor.org::#editor/structuredJsonDraft][structuredJsonDraft]], [[file:editor.org::#editor/openStructuredInputPopover][openStructuredInputPopover]]
 - same file :: [[file:editor.org::#editor/openStructuredInputPopover][openStructuredInputPopover]], [[file:editor.org::#editor/structuredJsonDraft][structuredJsonDraft]], [[file:editor.org::#editor/structuredScalarControl][structuredScalarControl]]
 - referenced from :: [[file:editor.org::#editor/structuredJsonDraft][structuredJsonDraft]]
@@ -452,13 +452,13 @@ A UUID and a string look alike in JSON. A request header also needs a text key w
 :PROPERTIES:
 :CUSTOM_ID: editor/structuredJsonDraft
 :FILE: resources/packages/app/editor/editor-edit-structured-input.js
-:LINE: 251
+:LINE: 248
 :MINS: 2.8
 :END:
 
 Reopen a saved record with a UUID and a map of text headers. The editor displays ordinary JSON only when the declared type lets it recover every tag. When a map accepts arbitrary keys, a text key and a keyword may share a spelling. The editor keeps Tagged JSON in that case.
 
-- source :: [[file:../../../resources/packages/app/editor/editor-edit-structured-input.js::function structuredJsonDraft(node, type) {][resources/packages/app/editor/editor-edit-structured-input.js:251]]
+- source :: [[file:../../../resources/packages/app/editor/editor-edit-structured-input.js::function structuredJsonDraft(node, type) {][resources/packages/app/editor/editor-edit-structured-input.js:248]]
 - see also :: [[file:editor.org::#editor/structuredJsonCommand][structuredJsonCommand]], [[file:editor.org::#editor/mountStructuredRunInputs][mountStructuredRunInputs]]
 - same file :: [[file:editor.org::#editor/openStructuredInputPopover][openStructuredInputPopover]], [[file:editor.org::#editor/structuredJsonCommand][structuredJsonCommand]], [[file:editor.org::#editor/structuredScalarControl][structuredScalarControl]]
 - referenced from :: [[file:editor.org::#editor/structuredJsonCommand][structuredJsonCommand]]
@@ -467,13 +467,13 @@ Reopen a saved record with a UUID and a map of text headers. The editor displays
 :PROPERTIES:
 :CUSTOM_ID: editor/structuredScalarControl
 :FILE: resources/packages/app/editor/editor-edit-structured-input.js
-:LINE: 641
+:LINE: 605
 :MINS: 3.8
 :END:
 
 The value selector distinguishes text from a keyword with the same spelling. Try ~:demo/name~ in both modes and compare the payloads. Null supplies a value, while Omit leaves the field out of the request. Restoring a draft restores both the selected mode and the text.
 
-- source :: [[file:../../../resources/packages/app/editor/editor-edit-structured-input.js::function structuredScalarControl(host, input, modes, caption, allowMissing = false) {][resources/packages/app/editor/editor-edit-structured-input.js:641]]
+- source :: [[file:../../../resources/packages/app/editor/editor-edit-structured-input.js::function structuredScalarControl(host, input, modes, caption, allowMissing = false) {][resources/packages/app/editor/editor-edit-structured-input.js:605]]
 - see also :: [[file:editor.org::#editor/openStructuredInputPopover][openStructuredInputPopover]], [[file:editor.org::#editor/mountStructuredRunInputs][mountStructuredRunInputs]]
 - same file :: [[file:editor.org::#editor/openStructuredInputPopover][openStructuredInputPopover]], [[file:editor.org::#editor/structuredJsonCommand][structuredJsonCommand]], [[file:editor.org::#editor/structuredJsonDraft][structuredJsonDraft]]
 
@@ -580,13 +580,13 @@ Loads grouped differences for a selected comparison branch. Explorer badges, can
 :PROPERTIES:
 :CUSTOM_ID: editor/mountStructuredRunInputs
 :FILE: resources/packages/app/editor/editor-execute-inputs.js
-:LINE: 471
+:LINE: 476
 :MINS: 3.8
 :END:
 
 The Run pane builds named record inputs from the authorized residual descriptor for the selected root. An open callable field can offer a function picker that submits a reference for this invocation. The worker reauthorizes its target with the frozen source. Required fields surface a focused error before submission. Optional fields preserve the distinction between omission and explicit values such as false, null and empty text. In a text field Enter runs the function and Shift+Enter inserts a line break. Repeat preserves the original line endings until the text changes. A bound callback can expose remaining named fields while its caller supplies the invocation value. The computed greeting lesson uses this distinction to change the callback mark between runs. Both structured and legacy forms submit through the same execution handler. Structured Repeat matches the saved run's identity and branch source fingerprint with a fresh authorized subtree before restoring any fields.
 
-- source :: [[file:../../../resources/packages/app/editor/editor-execute-inputs.js::function mountStructuredRunInputs(body, descriptor, fnId) {][resources/packages/app/editor/editor-execute-inputs.js:471]]
+- source :: [[file:../../../resources/packages/app/editor/editor-execute-inputs.js::function mountStructuredRunInputs(body, descriptor, fnId) {][resources/packages/app/editor/editor-execute-inputs.js:476]]
 - see also :: [[file:editor.org::#editor/submitExecution][submitExecution]], [[file:crud.org::#crud/apply-execute][apply-execute]]
 - same file :: [[file:editor.org::#editor/makeStructuredRepeat][makeStructuredRepeat]]
 - referenced from :: [[file:editor.org::#editor/structuredJsonDraft][structuredJsonDraft]], [[file:editor.org::#editor/structuredScalarControl][structuredScalarControl]], [[file:editor.org::#editor/makeStructuredRepeat][makeStructuredRepeat]]
@@ -595,13 +595,13 @@ The Run pane builds named record inputs from the authorized residual descriptor 
 :PROPERTIES:
 :CUSTOM_ID: editor/makeStructuredRepeat
 :FILE: resources/packages/app/editor/editor-execute-inputs.js
-:LINE: 544
+:LINE: 549
 :MINS: 2.0
 :END:
 
 Fetches a saved execution and a fresh subtree in parallel. Before restoring the inputs, compare the branch, graph hash and field IDs. A newer Repeat request, a change of selection or typing into the form can supersede the pending response.
 
-- source :: [[file:../../../resources/packages/app/editor/editor-execute-inputs.js::function makeStructuredRepeat(fnId, descriptor, form, current) {][resources/packages/app/editor/editor-execute-inputs.js:544]]
+- source :: [[file:../../../resources/packages/app/editor/editor-execute-inputs.js::function makeStructuredRepeat(fnId, descriptor, form, current) {][resources/packages/app/editor/editor-execute-inputs.js:549]]
 - see also :: [[file:editor.org::#editor/mountStructuredRunInputs][mountStructuredRunInputs]], [[file:editor.org::#editor/submitExecution][submitExecution]]
 - same file :: [[file:editor.org::#editor/mountStructuredRunInputs][mountStructuredRunInputs]]
 
@@ -703,39 +703,39 @@ Each server partial captures a latest-wins read token and exact native host. Tab
 :PROPERTIES:
 :CUSTOM_ID: editor/definitions
 :FILE: src/graphden/editor/component_templates.clj
-:LINE: 146
-:MINS: 2.3
+:LINE: 152
+:MINS: 2.2
 :END:
 
 Copies the fixed shipped theme, menu, picker, Recents, Inspector, Explorer, tutorial catalogue, passive canvas, value/type, inheritance and function metadata definitions into a fresh named namespace. An ordinary descriptor list selects component entry identities. Shared menu colors reference copied theme leaves; menu hover owns a local literal. Color wrappers retain the canonical color type and ordinary editor form. This is an advanced legacy compatibility path; Lesson 25 instead creates a small inherited menu child and captures its free theme input.
 
-- source :: [[file:../../../src/graphden/editor/component_templates.clj::(defn definitions][src/graphden/editor/component_templates.clj:146]]
+- source :: [[file:../../../src/graphden/editor/component_templates.clj::(defn definitions][src/graphden/editor/component_templates.clj:152]]
 - same file :: [[file:editor.org::#editor/selected-definitions][selected-definitions]]
 
 * 52. selected-definitions
 :PROPERTIES:
 :CUSTOM_ID: editor/selected-definitions
 :FILE: src/graphden/editor/component_templates.clj
-:LINE: 180
-:MINS: 2.5
+:LINE: 184
+:MINS: 2.4
 :END:
 
 The retained legacy selective-copy compatibility path keeps only the chosen component and its owned reference closure. A new ordinary concat manifest references the previous authored manifest and the new descriptor list, preserving existing identities and edits. Legacy slots are adapted to descriptors without copying their bodies. Retained identities are outside the create-only receipt; group creation does not activate a theme.
 
-- source :: [[file:../../../src/graphden/editor/component_templates.clj::(defn selected-definitions][src/graphden/editor/component_templates.clj:180]]
+- source :: [[file:../../../src/graphden/editor/component_templates.clj::(defn selected-definitions][src/graphden/editor/component_templates.clj:184]]
 - same file :: [[file:editor.org::#editor/definitions][definitions]]
 
 * 53. apply!
 :PROPERTIES:
 :CUSTOM_ID: editor/apply!
 :FILE: src/graphden/editor/component_creation.clj
-:LINE: 293
+:LINE: 294
 :MINS: 1.9
 :END:
 
 Rebuilds the manifest, the fixed list of proposed objects and UUIDs, while holding the graph writer lock. It rejects a changed user, branch, source snapshot or existing identity. One transaction through the existing [[file:glossary.org::#term/protocol][storage decorators]] creates all rows with ordinary access checks. Cache-publication warnings preserve a successful commit and its identities. An internal preview lets lesson cleanup record exact new UUIDs before sending APPLY, so a lost network reply does not leave untracked objects. The explicit full bundle then activates by reference through the ordinary editor configuration; a conflict leaves the copied bundle available.
 
-- source :: [[file:../../../src/graphden/editor/component_creation.clj::(defn apply!][src/graphden/editor/component_creation.clj:293]]
+- source :: [[file:../../../src/graphden/editor/component_creation.clj::(defn apply!][src/graphden/editor/component_creation.clj:294]]
 - see also :: [[file:versioning.org::#versioning/call-with-write][call-with-write]]
 
 * 54. collect-closure
@@ -778,13 +778,13 @@ Explicit profile infrastructure setup follows the configured personal namespace 
 :PROPERTIES:
 :CUSTOM_ID: editor/apply-proposal!
 :FILE: src/graphden/editor/config_activation.clj
-:LINE: 386
+:LINE: 387
 :MINS: 1.8
 :END:
 
 Rebuilds the exact scoped preview and source expectations before writes. Small ordinary role children inherit selected definitions. First activation creates the personal editor root in the same transaction; later migration replaces an owned root with a new UUID without rewriting its shared identity-plane parent junctions. All new IDs and original restore witnesses are staged before APPLY; source, policy or CAS changes refuse the transaction.
 
-- source :: [[file:../../../src/graphden/editor/config_activation.clj::(defn apply-proposal!][src/graphden/editor/config_activation.clj:386]]
+- source :: [[file:../../../src/graphden/editor/config_activation.clj::(defn apply-proposal!][src/graphden/editor/config_activation.clj:387]]
 
 * 58. cleanup-preview!
 :PROPERTIES:

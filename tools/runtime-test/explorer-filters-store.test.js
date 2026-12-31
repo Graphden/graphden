@@ -161,6 +161,39 @@ const chipLabels = chips => chips.children.map(chip => chip.children[0].children
     assert(announced.some((m) => /1 functions match/.test(m)), 'announced the count');
   });
 
+  await test('synchronous filter edits send only the final selection', async () => {
+    const {ctx, fetches} = filtersCtx();
+    ctx.gdAddUses({id: 'target', name: 'item'});
+    ctx.gdToggleNamespace('app');
+    ctx.gdToggleEffect('network');
+    await tick();
+    const reads = fetches.filter(f => f.url === '/api/views/members');
+    assert(reads.length === 1, 'one membership read');
+    const {uses, namespaces, effects} = reads[0].body;
+    assert(uses.join() === 'target' && namespaces.join() === 'app' && effects.join() === 'network',
+      'the request includes all three filters');
+    ctx.gdToggleEffect('storage');
+    ctx.gdClearFilters();
+    await tick();
+    assert(fetches.filter(f => f.url === '/api/views/members').length === 1, 'clear cancels a queued read');
+  });
+
+  await test('queued and pending filters never cross accounts', async () => {
+    const {ctx} = filtersCtx();
+    const reads = [];
+    ctx.authFetch = () => new Promise(resolve => reads.push(resolve));
+    ctx.gdAddUses({id: 'target', name: 'item'});
+    ctx.window.gdPrefOwner = 'second';
+    await tick();
+    assert(reads.length === 0, 'old selection is never sent as the new owner');
+    ctx.gdToggleNamespace('app');
+    await tick();
+    ctx.window.gdPrefOwner = 'third';
+    reads[0]({ok: true, json: async () => ({fns: [{id: 'stale'}]})});
+    await tick();
+    assert(ctx.gdViewMembers() === null, 'the previous owner cannot populate the new list');
+  });
+
   await test('identical pending filters share reads until a graph change or sign out', async () => {
     const {ctx} = filtersCtx();
     const reads = [];
@@ -190,6 +223,7 @@ const chipLabels = chips => chips.children.map(chip => chip.children[0].children
     let release;
     ctx.authFetch = () => new Promise(resolve => { release = resolve; });
     ctx.gdAddUses({id: 'old-id', name: 'old'});
+    await tick();
     assert(ctx.gdViewMembers() === null, 'old members request is pending');
     ctx.gdClearFilters();
     assert(ctx.gdViewMembers() === undefined, 'clear returns to the unfiltered tree');

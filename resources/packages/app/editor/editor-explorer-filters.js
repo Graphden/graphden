@@ -412,14 +412,20 @@ function gdDeleteView(name) {
 
 // `quiet` — a re-evaluation after a graph write: keep the current list on
 // screen until the new one lands (no "Applying filters…" flash).
-function _fetchViewMembers(quiet) {
+async function _fetchViewMembers(quiet) {
   const seq = ++_viewSeq;
+  const owner = _filterOwner();
   if (!quiet) {
     _viewMembers = null;
     if (typeof graphData !== 'undefined' && graphData && typeof updateEntityList === 'function') {
       updateEntityList(graphData);   // "Applying filters…"
     }
   }
+  // A graph write invalidates the snapshot even if a filter edit follows
+  // immediately. Only send the final selection of a synchronous chip update.
+  if (quiet) _pendingMembers = null;
+  await Promise.resolve();
+  if (seq !== _viewSeq || owner !== _filterOwner()) return;
   if (!(window.API && API.api_views_members) || typeof authFetch !== 'function') { _viewMembers = []; return; }
   const body = {
     uses: _filters.uses.map((u) => u.id),
@@ -437,8 +443,7 @@ function _fetchViewMembers(quiet) {
   // Reapplying the same chips during a save must not run the graph again.
   // Refreshes after a write always acquire a fresh snapshot.
   const key = JSON.stringify(body);
-  const owner = _filterOwner();
-  if (quiet || _pendingMembers?.key !== key || _pendingMembers.owner !== owner) {
+  if (_pendingMembers?.key !== key || _pendingMembers.owner !== owner) {
     const read = authFetch(API.api_views_members, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -449,7 +454,7 @@ function _fetchViewMembers(quiet) {
   const pending = _pendingMembers;
   pending.read
     .then((d) => {
-      if (seq !== _viewSeq) return;
+      if (seq !== _viewSeq || owner !== _filterOwner()) return;
       _viewMembers = d?.fns || [];
       _viewTotal = d?.['truncated?'] ? (d.total || null) : null;
       _viewMissing = d?.missing || null;
@@ -471,7 +476,7 @@ function _fetchViewMembers(quiet) {
       if (typeof updateEntityList === 'function') updateEntityList(graphData);
     })
     .catch(() => {
-      if (seq !== _viewSeq) return;
+      if (seq !== _viewSeq || owner !== _filterOwner()) return;
       _viewMembers = [];
       if (typeof gdToast === 'function') gdToast('Could not evaluate the filters — check your connection');
       if (typeof updateEntityList === 'function') updateEntityList(graphData);

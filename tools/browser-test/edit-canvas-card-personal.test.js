@@ -110,7 +110,7 @@ const {observeUIPlanLoads, captureLoadedUIComponents, waitForLoadedUIComponents,
     const name = 'canvas-card-' + suffix + '-' + process.pid + '-' + Date.now().toString(36);
     const created = await api(page, 'POST', '/api/entities/fn', 'name=' + name + '&namespace-id=' + namespace.id
       + '&parent-ids=' + parents.join(',') + extra);
-    assert(created.ok || created.id || created.status === 200 || created.status === 201, 'owned presentation probe created');
+    assert(created.ok || created.id || created.status === 200 || created.status === 201, 'owned presentation probe created (' + suffix + ', HTTP ' + created.status + ')');
     const fn = (await getEntities(page, name)).fns.find(row => row.name === name);
     assert(fn, 'exact created presentation probe'); probes.push(fn.id); return fn;
   }
@@ -193,7 +193,7 @@ const {observeUIPlanLoads, captureLoadedUIComponents, waitForLoadedUIComponents,
     }
     await editLiteral(metadata, '_effect-class', 'parts', 'gd-canvas-metadata-personal gd-canvas-metadata-effect gd-canvas-metadata-effect-', 0);
     await editLiteral(metadata, '_style-effect', 'vals', '0 12px', 1);
-    const effect = await createProbe(metadata, 'effect', [base.env], '&expects-effects=' + encodeURIComponent('["network"]'));
+    const effect = await createProbe(metadata, 'effect', [base.env], '&expects-effects=network');
     phase = 'personal-metadata';
     // API fixture setup changes the registry outside the page's type shell.
     // Hydrate the real authorized shell before retaining its native controls.

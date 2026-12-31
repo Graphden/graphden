@@ -3,6 +3,7 @@
   (:require
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.crud.entities.list :as entity-list]
+    [graphden.executor.registry.core :as registry]
     [graphden.lint.graph :as lint]
     [graphden.storage.protocol.core :as sp]
     [graphden.versioning.storage.core :as vs]))
@@ -119,3 +120,19 @@
                   (future-cancel running))))))
         (read! ctx)
         (is (cached? branch-id) "a later computation can publish normally")))))
+
+
+(deftest visible-secret-role-test
+  (let [ctx (context (random-uuid))
+        leaf (random-uuid)
+        other (random-uuid)
+        row {:id (random-uuid) :name "ordinary-name" :parent-ids [leaf]}]
+    (swap! (:graph-cache ctx) assoc :fns [{:id leaf} {:id other :name "secret-leaf"} row])
+    (with-redefs [registry/fn-ids-with-tag (fn [tag] (if (= :secret-shape tag) #{leaf} #{}))]
+      (let [role (:role-of (#'entity-list/graph-list-env ctx (:storage ctx)))
+            annotated (role row)
+            hidden (entity-list/strip-impl-of {:fns [annotated]} #{(:id row)})]
+        (is (true? (:managed-secret (entity-list/light-fn-row {} annotated))))
+        (is (nil? (:managed-secret (role (assoc row :parent-ids [other])))))
+        (is (nil? (:managed-secret (role (assoc row :parent-ids [leaf other])))))
+        (is (nil? (get-in hidden [:fns 0 :managed-secret])))))))

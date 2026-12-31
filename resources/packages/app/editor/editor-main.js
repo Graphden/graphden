@@ -467,9 +467,6 @@ async function installGraphShell(tree, typeResp, onTypesUnparseable, authEpoch, 
   if (typeof _rowActionsHtmlCache !== 'undefined') _rowActionsHtmlCache.clear();
   // The type panels' "Used by N" counts change with the same writes.
   if (typeof typeUsagesCache !== 'undefined') typeUsagesCache.clear();
-  // Resolve the secret-leaf base-fn id once so isSecretFn() stays
-  // synchronous without a full-fns mirror to scan.
-  if (typeof primeSecretLeafId === 'function') primeSecretLeafId();
   if (typeResp) await installGraphTypes(typeResp, onTypesUnparseable, authEpoch, typesEpoch);
   return authEpoch === _graphAuthEpoch && typesEpoch === _subtreeResetEpoch;
 }

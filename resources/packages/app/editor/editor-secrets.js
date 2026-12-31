@@ -1,10 +1,6 @@
 // Editor Secrets — admin Secrets-panel CRUD.
 //
-// A secret in graphden is a normal fn-def with
-// `parent-ids = [:secret-leaf]` and one binding for `:in` carrying
-// `:override-kind :secret-path`. The secret VALUE never touches
-// graphden's DB — it lives in OpenBao and the executor auto-derefs
-// the path at arg-resolution time.
+// The graph projection marks managed secrets. Values live in OpenBao.
 //
 // This module:
 //   • fetches GET /api/secrets and renders a sidebar section,
@@ -22,55 +18,9 @@
 // SHAPE DETECTION
 // ============================================================================
 
-// The secret-leaf base-fn id. UUIDs are content-addressed and stable across
-// branches, so once resolved it's cached for the page. The sidebar holds
-// no full-fns mirror to scan, so it's resolved by name via the server
-// (primeSecretLeafId, called from initGraph / loadGraphData) — keeping
-// isSecretFn() synchronous for per-row classification.
-let _primedSecretLeafId = null;
-
-async function primeSecretLeafId() {
-  if (_primedSecretLeafId) return _primedSecretLeafId;
-  if (typeof resolveFnByName !== 'function') return null;
-  const authEpoch = _secretsAuthEpoch;
-  try {
-    // Qualified: a user fn named `secret-leaf` in another namespace
-    // must not shadow the platform one (per-namespace names).
-    const fn = await resolveFnByName('web.vault/secret-leaf');
-    if (authEpoch !== _secretsAuthEpoch) return null;
-    if (fn?.id) {
-      _primedSecretLeafId = fn.id;
-      // Repaint so 🔒 badges / secret classification appear now that the
-      // id is known (the first paint may have run before this resolved).
-      if (typeof updateEntityList === 'function' && graphData) updateEntityList(graphData);
-    }
-    return _primedSecretLeafId;
-  } catch (err) {
-    console.error('primeSecretLeafId failed', err);
-    return null;
-  }
-}
-window.primeSecretLeafId = primeSecretLeafId;
-
-function getSecretLeafFnId() {
-  // Purely id-based. The secret-leaf id is resolved ONCE at boot
-  // (primeSecretLeafId, by the seed's stable identity) and cached here; a fn is
-  // never classified as a secret by matching a literal name. Until the prime
-  // resolves, this is null and classification simply waits for the repaint the
-  // prime triggers — no name scan.
-  return _primedSecretLeafId;
-}
-
-// `fn` is a secret-shaped fn-def iff its parents are exactly
-// `[:secret-leaf]`. Used by the sidebar (🔒 badge), row-actions
-// (override Delete to call /api/secrets), and the fn-overlay
-// (Rotate affordance).
+// Sidebar, row actions and canvas share the server's visible classification.
 function isSecretFn(fn) {
-  if (!fn) return false;
-  const secretLeafId = getSecretLeafFnId();
-  if (!secretLeafId) return false;
-  const parents = fn['parent-ids'] || [];
-  return parents.length === 1 && parents[0] === secretLeafId;
+  return fn?.['managed-secret'] === true;
 }
 
 
@@ -86,7 +36,6 @@ function gdInvalidateSecretsAuth() {
   _secretsAuthEpoch++;
   _secretsList = [];
   _secretsLoaded = false;
-  _primedSecretLeafId = null;
 }
 
 async function loadSecrets() {

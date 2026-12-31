@@ -69,7 +69,7 @@
    memo's delta re-lint) see an unchanged concealed fn as unchanged."
   [row]
   (or (java.util.Map/.get blanked-rows row)
-      (let [b (-> row (assoc :parent-ids []) (dissoc :structured-input))]
+      (let [b (-> row (assoc :parent-ids []) (dissoc :structured-input :managed-secret))]
         (java.util.Map/.put blanked-rows row b)
         b)))
 
@@ -402,7 +402,7 @@
    (internals hidden) in the light scopes too; it is dropped from the wire
    when nil (single-tenant) by the `remove nil? val` projection."
   [:id :name :namespace-id :org-id :role :description :constraint
-   :parent-ids :return-type-fn-id :package-owned :type-error-count
+   :parent-ids :return-type-fn-id :package-owned :managed-secret :type-error-count
    :used-as-parent-count :used-as-ref-count])
 
 
@@ -463,6 +463,7 @@
   [ctx storage]
   (let [base (types-api/cached-or-load-graph ctx)
         usage (delay (types-api/usage-graph ctx apply-view-impl-filter (tctx/apply-graph-read-filter base)))
+        secret-parents (delay (registry/fn-ids-with-tag :secret-shape))
         owners-with-slots (delay (into #{} (map :fn-id) (:fn-slots base)))
         rich-snapshot (delay (registry/rich-types-snapshot))
         ;; Per-fn diagnostic counts for the CURRENT branch (error-
@@ -485,6 +486,7 @@
                       ;; rides out with the row so the editor can HIDE those
                       ;; affordances instead of offering a click that fails.
                       ;; Omitted when false — costs nothing on user fns.
+                      (some #(secret-shape/secret-fn? f %) @secret-parents) (assoc :managed-secret true)
                       (owned/owned-fn-id? (:id f)) (assoc :package-owned true)
                       (pos? errs) (assoc :type-error-count errs))))]
     {:base base
@@ -530,19 +532,16 @@
 (defn- ns-kind-counts
   "`{namespace-id {:count n :types n :plain n}}` over the named fns —
    the memoised half of the tree payload."
-  [base roled-fns]
-  (let [tagged (registry/fn-ids-with-tag :secret-shape)
-        secret-leaf-ids (into #{} (comp (map :id) (filter tagged)) (:fns base))
-        secret-shaped? (fn [f] (boolean (some #(secret-shape/secret-fn? f %) secret-leaf-ids)))]
-    (counters/count! :sidebar/tree-kinds-computed)
-    (into {}
-          (map (fn [[nid fns]]
-                 [nid {:count (count fns)
-                       :types (count (filter (comp types-api/type-lens-roles :role) fns))
-                       :plain (count (remove #(or (types-api/type-lens-roles (:role %))
-                                                  (secret-shaped? %))
-                                             fns))}]))
-          (group-by :namespace-id (filter :name @roled-fns)))))
+  [roled-fns]
+  (counters/count! :sidebar/tree-kinds-computed)
+  (into {}
+        (map (fn [[nid fns]]
+               [nid {:count (count fns)
+                     :types (count (filter (comp types-api/type-lens-roles :role) fns))
+                     :plain (count (remove #(or (types-api/type-lens-roles (:role %))
+                                                (:managed-secret %))
+                                           fns))}]))
+        (group-by :namespace-id (filter :name @roled-fns))))
 
 
 (defn- tree-kinds
@@ -551,7 +550,7 @@
         hit (get @tree-kinds-memo branch-id)]
     (if (and hit (identical? (:base hit) base) (identical? (:rich hit) rich))
       (:kinds hit)
-      (let [kinds (ns-kind-counts base roled-fns)]
+      (let [kinds (ns-kind-counts roled-fns)]
         (swap! tree-kinds-memo
                (fn [m]
                  (if-not (identical? generation (:generation (meta m)))
@@ -608,7 +607,8 @@
                :base seen
                :roled-fns (delay (into [] (keep (fn [row]
                                                   (when-let [source (visible (:id row))]
-                                                    (assoc row :parent-ids (:parent-ids source [])))))
+                                                    (cond-> (assoc row :parent-ids (:parent-ids source []))
+                                                      (empty? (:parent-ids source)) (dissoc :managed-secret)))))
                                        @roled)))))))
 
 

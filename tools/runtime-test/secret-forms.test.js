@@ -80,6 +80,8 @@ function boot(formResponse) {
     },
   });
   vm.runInContext(SRC, ctx);
+  assert(ctx.isSecretFn({'managed-secret': true}), 'managed secret is known on first paint');
+  assert(!ctx.isSecretFn({name: 'secret-leaf', 'managed-secret': 'false'}), 'names and strings cannot enable secret actions');
   return { ctx, doc, seen, release: () => releasePost?.() };
 }
 

@@ -505,33 +505,11 @@ async function deleteFnByName(_page, name) {
     'GET', '/api/graph/entities?scope=search&q=' + encodeURIComponent(name));
   const matches = (found.fns || []).filter(f => f.name === name);
   if (!matches.length) return;
-  const slRes = await nodeApiJson(
-    'GET', '/api/graph/entities?scope=search&q=web.vault%2Fsecret-leaf');
-  const secretLeaf = (slRes.fns || []).find(f => f.name === 'secret-leaf');
   for (const fn of matches) {
-    // A secret fn-def can ONLY be removed through the secrets endpoint, which
-    // also cleans up its OpenBao entry. The generic CRUD route answers 409 and
-    // says so. This helper used to ignore the status, so cleanup "succeeded"
-    // silently — but only AFTER it had already deleted the `:in` binding that
-    // holds the vault path, leaving a half-deleted secret behind. That is how
-    // the demo DB accumulated probe secrets with `path: null`.
-    if (isSecretFnRow(fn, secretLeaf)) {
-      await deleteOrThrow('/api/secrets/' + fn.id, name);
-      continue;
-    }
-
-    // Function deletion owns its structured input and descriptor records.
-    await deleteOrThrow('/api/entities/fn/' + fn.id, name);
+    // Managed secrets also own an OpenBao entry. The server enforces the route.
+    const route = fn['managed-secret'] === true ? '/api/secrets/' : '/api/entities/fn/';
+    await deleteOrThrow(route + fn.id, name);
   }
-}
-
-
-// A secret is a fn-def whose parents are exactly `[secret-leaf]` — the same
-// "pure secret" test the secrets panel uses (`isSecretFn` in editor-secrets.js).
-function isSecretFnRow(fn, secretLeaf) {
-  if (!secretLeaf) return false;
-  const parents = fn['parent-ids'] || [];
-  return parents.length === 1 && parents[0] === secretLeaf.id;
 }
 
 

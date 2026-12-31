@@ -8,8 +8,8 @@
 
    Lives in its own ns because both callers must agree on the
    shape — duplicating the literal `(= [sl-id] (vec parent-ids))` in
-   each site is the kind of drift that bites later. Editor-side
-   `isSecretFn` in `editor-secrets.js` mirrors this rule.
+   each site is the kind of drift that bites later. The editor consumes the projected
+   `:managed-secret` flag.
 
    The admin-only-vault set + secret-leaf identity are NOT hardcoded
    here — they're declared via `:tags` on the matching base-fn rows

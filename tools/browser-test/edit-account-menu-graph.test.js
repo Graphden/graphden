@@ -27,7 +27,7 @@ const branch = 'account-menu-' + process.pid + '-' + Date.now().toString(36);
   try {
     namespaceBaseline = await captureFixtureNamespaces(page);
     prepared = JSON.parse(execFileSync('bb', ['-cp', 'src', 'tools/ui_preview/prepare.clj',
-      '--account-menu', '--picker', BASE, branch, 'user.ui-preview'], {encoding: 'utf8', timeout: 120000,
+      '--account-menu', '--picker', BASE, branch, 'user.ui-preview'], {encoding: 'utf8',
       cwd: path.resolve(__dirname, '../..'), env: {...process.env, AUTH_TOKEN: AUTH}}));
     await page.goto(BASE + '/?branch=' + encodeURIComponent(branch));
     const baseTheme = await page.evaluate(() => ({

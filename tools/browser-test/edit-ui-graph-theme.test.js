@@ -20,7 +20,7 @@ const branch = 'ui-theme-' + process.pid + '-' + Date.now().toString(36);
     namespaceBaseline = await captureFixtureNamespaces(page);
     await page.goto(BASE + '/');
     prepared = JSON.parse(execFileSync('bb', ['-cp', 'src', 'tools/ui_preview/prepare.clj',
-      BASE, branch, 'user.ui-preview'], {encoding: 'utf8', timeout: 120000,
+      BASE, branch, 'user.ui-preview'], {encoding: 'utf8',
       cwd: path.resolve(__dirname, '../..'), env: {...process.env, AUTH_TOKEN: AUTH}}));
     assert(prepared.branch === branch, 'temporary editable graph branch created');
     const query = '?branch=' + encodeURIComponent(branch);

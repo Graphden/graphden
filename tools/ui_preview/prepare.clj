@@ -15,11 +15,28 @@
    (request url method path body "application/edn"))
   ([url method path body content-type]
    (let [token (System/getenv "AUTH_TOKEN")
-         response (http/request
-                    {:uri (str url path) :method method :throw false
-                     :headers (cond-> {"Content-Type" content-type}
-                                (seq token) (assoc "Authorization" (str "Bearer " token)))
-                     :body body :timeout 60000})
+         route (first (str/split path #"[?]"))
+         phase (cond
+                 (= method :delete) :cleanup
+                 (= route "/api/import/graph") :import
+                 (= route "/api/branches") :branches
+                 :else :validate)
+         ;; A bulk import publishes its new graph before replying. Bound
+         ;; each request individually so cleanup gets its own deadline.
+         start (System/nanoTime)
+         response (try
+                    (http/request
+                      {:uri (str url path) :method method :throw false
+                       :headers (cond-> {"Content-Type" content-type}
+                                  (seq token) (assoc "Authorization" (str "Bearer " token)))
+                       :body body :timeout (case phase :import 300000 :cleanup 180000 60000)})
+                    (catch Exception error
+                      (throw (ex-info "Preview preparation transport failed"
+                                      {:phase phase :cause (Class/.getSimpleName (class error))} error)))
+                    (finally
+                      (let [elapsed (quot (- (System/nanoTime) start) 1000000)]
+                        (when (> elapsed 5000)
+                          (binding [*out* *err*] (println "Slow preview request" phase elapsed "ms"))))))
          data (json/parse-string (:body response) true)]
      ;; Header presence, even an empty capability list, is the editor's
      ;; existing tenancy signal. Refuse before importing any graph data.

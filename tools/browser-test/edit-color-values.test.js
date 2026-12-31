@@ -52,7 +52,7 @@ const branch = 'color-values-' + process.pid + '-' + Date.now().toString(36);
     baseline = await captureFixtureNamespaces(page);
     prepared = JSON.parse(execFileSync('bb', ['-cp', 'src', 'tools/ui_preview/prepare.clj',
       '--account-menu', '--picker', BASE, branch, 'user.color-check'], {
-      encoding: 'utf8', timeout: 120000, cwd: path.resolve(__dirname, '../..'), env: {...process.env, AUTH_TOKEN: AUTH}
+      encoding: 'utf8', cwd: path.resolve(__dirname, '../..'), env: {...process.env, AUTH_TOKEN: AUTH}
     }));
     console.log('color fixture', JSON.stringify({branch, namespace: prepared.namespace}));
     checkpoint('initial-boot');

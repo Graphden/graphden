@@ -217,3 +217,17 @@
     (is (= :list-binding-origin-mismatch (reason #(read-form context (assoc-in form [1 :items 0] [:ref :other])))))
     (is (= :list-binding-origin-mismatch (reason #(read-form (assoc context :binding-id (constantly other)) form))))
     (is (thrown? clojure.lang.ExceptionInfo (read-form (dissoc context :origin-ledger) form)))))
+
+
+(deftest constructor-refresh-requires-the-current-link
+  (let [[fragment] (fixture {:items [] :tail :open} {:items [] :tail :open})
+        {:keys [binding-id owner-id target-id builder-id]} fragment
+        any-id (ids/primitive-fn-id :any)
+        constructor {:id builder-id :constraint (receipt/receipt fragment any-id any-id [:list :any])}
+        edge {:id binding-id :fn-id owner-id :scope-path [] :target-path [target-id] :ref-fn-id builder-id}]
+    (is (= owner-id (receipt/linked-owner constructor {binding-id edge})))
+    (is (nil? (receipt/linked-owner constructor {})))
+    (doseq [field [:fn-id :id :ref-fn-id :target-path :scope-path]]
+      (is (nil? (receipt/linked-owner constructor {binding-id (dissoc edge field)}))))
+    (is (nil? (receipt/linked-owner (assoc constructor :id (random-uuid)) nil)))
+    (is (nil? (receipt/linked-owner {:id owner-id} nil)))))

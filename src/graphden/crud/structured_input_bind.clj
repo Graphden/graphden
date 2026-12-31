@@ -13,8 +13,10 @@
     [graphden.input.access :as access]
     [graphden.input.authoring-principal :as principal]
     [graphden.input.context :as input]
+    [graphden.input.list-constructor-receipt :as receipt]
     [graphden.input.migration :as migration]
     [graphden.input.read-view :as read-view]
+    [graphden.input.rows :as rows]
     [graphden.input.storage :as input-storage]
     [graphden.input.surface :as surface]
     [graphden.input.wire-values :as wire-values]
@@ -222,7 +224,10 @@
       (entities/publish-write! ctx storage :input-binding {:id binding-id :fn-id (:id owner) :org-id (:org-id owner)})
       (entities/publish-write! ctx storage :fn owner))
     (when (or (:stock-source ctx) (:stock-application-source ctx))
-      (recheck/record-imported-fn-types! (assoc ctx :storage storage) (vs/current-branch-id storage) [(:id owner)]))
+      ;; The browser checks the enclosing declaration with its list items inlined.
+      (let [parent (receipt/linked-owner owner #(some-> (sp/read-entity storage :input-binding %) rows/normalize))]
+        (recheck/record-imported-fn-types! (assoc ctx :storage storage) (vs/current-branch-id storage)
+                                           (cond-> [(:id owner)] parent (conj parent)))))
     result
     (catch Exception _
       (assoc result :publication-warning "The binding committed. Refresh the editor to see it."))))

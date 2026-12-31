@@ -6,8 +6,10 @@
     [clojure.set :as set]
     [clojure.string :as str]
     [clojure.test :refer [deftest is use-fixtures]]
+    [graphden.auth.provider :as auth]
     [graphden.crud.entities.delete-batch :as deletion]
     [graphden.crud.entities.function-batch-budget :as batch-budget]
+    [graphden.crud.structured-input-change :as change]
     [graphden.crud.type-check :as reconstruction]
     [graphden.editor.component-bundle :as bundle]
     [graphden.editor.component-config :as config]
@@ -21,6 +23,8 @@
     [graphden.executor.context :as context]
     [graphden.executor.test-setup :as setup]
     [graphden.input.access :as access]
+    [graphden.input.authoring-principal :as principal]
+    [graphden.input.rows :as rows]
     [graphden.packages.records.ids :as records]
     [graphden.storage.postgres.crud :as pg-crud]
     [graphden.storage.protocol.core :as sp]
@@ -182,6 +186,54 @@
      :component component :diagnostics @diagnostics}))
 
 
+(defn- select-component!
+  [ctx storage id]
+  (if-let [prior (first (sp/query-entities storage :ui-pref {:owner-id "anonymous" :key "components"}))]
+    (sp/update-entity storage :ui-pref (:id prior)
+                      {:value {:fn-id id :branch-id (str (vs/current-branch-id storage)) :org "public"}})
+    (sp/create-entity storage :ui-pref
+                      {:owner-id "anonymous" :key "components" :org-id "public"
+                       :value {:fn-id id :branch-id (str (vs/current-branch-id storage)) :org "public"}
+                       :updated-at (java.time.Instant/now)}))
+  (export-fixture/prepare! ctx id))
+
+
+(defn- edit-list-item!
+  [ctx manifest helper field before after]
+  (let [storage (:storage ctx)
+        owner (some #(when (= helper (:name %)) (parse-uuid (:id %))) (:functions manifest))
+        builder (some #(when (= field (:name (sp/read-entity storage :slot (first (rows/uuid-path (:target-path %))))))
+                         (:ref-fn-id %))
+                      (sp/query-entities storage :input-binding {:fn-id owner}))
+        row (some #(when (= before (:value %)) %) (sp/query-entities storage :input-binding {:fn-id builder}))
+        command {:fn-id builder :binding-id (:id row) :value after}
+        approval (change/preview ctx :edit command)
+        result (change/apply! ctx :edit (merge command (select-keys approval [:expected-state :expected-version])))]
+    (is (:committed result))
+    (is (nil? (:publication-warning result)))))
+
+
+(deftest copied-type-structure-exports-after-selection
+  (let [ctx (:ctx ga/*bootstrap*)
+        storage (:storage ctx)
+        created (apply-preview (preview "canvas-type-structure"))
+        manifest (get-in created [:body :manifest])
+        id (get-in manifest [:roots :configuration-id])]
+    (is (:ok (:body created)) (pr-str created))
+    (let [token (str (random-uuid))]
+      (principal/with-standalone-request
+        (assoc ctx :auth-provider (auth/single-token-provider token))
+        {:headers {"authorization" (str "Bearer " token)}}
+        (fn []
+          (edit-list-item! ctx manifest "_view-class" "parts" "gd-canvas-type-structure-" "personal gd-canvas-type-structure-")
+          (edit-list-item! ctx manifest "_primitive-human-table" "vals" "text" "personal text"))))
+    (select-component! ctx storage id)
+    (let [{:keys [result] :as diagnosed} (export-diagnosed ctx "canvas-type-structure")]
+      (is (:ok result) (pr-str diagnosed))
+      (is (= (get-in manifest [:roots :canvas-type-structure-id])
+             (get-in result [:roots :canvas-type-structure-id]))))))
+
+
 (deftest created-manifest-exports-its-passive-and-stateful-views
   (let [ctx (:ctx ga/*bootstrap*)
         storage (:storage ctx)
@@ -195,14 +247,7 @@
       (doseq [family [:input-binding :fn-slot]]
         (is (<= (get-in publication [:sql-profile family :count] 0) (* 16 batches))
             (str "Full import owner reads scale with batches: " family))))
-    (if-let [prior (first (sp/query-entities storage :ui-pref {:owner-id "anonymous" :key "components"}))]
-      (sp/update-entity storage :ui-pref (:id prior)
-                        {:value {:fn-id id :branch-id (str (vs/current-branch-id storage)) :org "public"}})
-      (sp/create-entity storage :ui-pref
-                        {:owner-id "anonymous" :key "components" :org-id "public"
-                         :value {:fn-id id :branch-id (str (vs/current-branch-id storage)) :org "public"}
-                         :updated-at (java.time.Instant/now)}))
-    (export-fixture/prepare! ctx id)
+    (select-component! ctx storage id)
     (let [{:keys [result] :as diagnosed} (export-diagnosed ctx "recents")]
       (is (:ok result) (pr-str diagnosed)))
     (let [{:keys [result] :as diagnosed} (export-diagnosed ctx "canvas")]

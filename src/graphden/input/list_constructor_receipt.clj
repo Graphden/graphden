@@ -61,6 +61,15 @@
          (= (:id link) (:binding-id origin)) (= (:fn-id link) (:owner-id origin)))))
 
 
+(defn linked-owner
+  "Return the enclosing function only while its exact constructor link still exists."
+  [builder read-link]
+  (when-let [{:keys [builder-id binding-id]} (identities (:constraint builder))]
+    (when (= builder-id (:id builder))
+      (let [link (read-link binding-id)]
+        (when (linked-builder? link builder) (:fn-id link))))))
+
+
 (defn dependency-ids
   "Follow explicit descriptor FKs even for an empty prefix. Does not read EDN,
    resolve names or require the dependent types to have been loaded already."

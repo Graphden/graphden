@@ -218,7 +218,7 @@ function openFnPicker(opts) {
   el.setAttribute('role', 'dialog');
   el.setAttribute('aria-modal', 'false');
   el.setAttribute('aria-label', opts.label || (expected
-    ? ('Pick a function compatible with ' + (typeof formatTypeHint === 'function' ? formatTypeHint(expected) : 'expected type'))
+    ? ('Pick a function compatible with ' + (typeof formatTypeHint === 'function' ? formatTypeHint(opts.displayType ?? expected) : 'expected type'))
     : 'Pick a function'));
   // Below the anchor when it fits, otherwise pushed up so the whole
   // popover stays on screen — re-run after every render, because folding
@@ -232,7 +232,7 @@ function openFnPicker(opts) {
   if (expected && typeof formatTypeHint === 'function') {
     const header = document.createElement('div');
     header.className = 'fn-picker-expected';
-    header.textContent = 'Expected: ' + formatTypeHint(expected);
+    header.textContent = 'Expected: ' + formatTypeHint(opts.displayType ?? expected);
     el.appendChild(header);
   }
 

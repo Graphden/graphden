@@ -665,7 +665,7 @@ function appendStructuredInputFields(host, path, {inputDescriptor, ancestorTypes
   }
   for (const field of inputDescriptor.fields) {
     const label = field.required === false ? field.name + ' (optional)' : field.name;
-    const type = field.fields ? (field.kind === 'reference-inputs' ? 'Reference inputs' : 'Record') : field.type;
+    const type = field.fields ? (field.kind === 'reference-inputs' ? 'Reference inputs' : 'Record') : (field['display-type'] ?? field.type);
     const row = buildInlineTypeRow(label, type, path + '/input/' + encodeURIComponent(field.name), ancestorTypes,
       {fieldLabel: label, inputDescriptor: field.fields ? field : null, structuredBind});
     const origin = field['type-origin'];
@@ -682,6 +682,7 @@ function appendStructuredInputFields(host, path, {inputDescriptor, ancestorTypes
     }
     appendStructuredInputAction(row, structuredBind, 'bind', 'Bind', {
       path: field['bind-path'], type: field.type, scalarModes: field['scalar-input-modes'], candidateType: field['candidate-type'],
+      displayType: field['display-type'],
     });
     appendStructuredInputAction(row, structuredBind, 'rename', 'Rename', {path: field['rename-path']});
     appendStructuredInputAction(row, structuredBind, 'configure', 'Constraints', {...field, path: field['rename-path']});
@@ -737,14 +738,14 @@ function appendOccupiedStructuredInputs(host, path, {inputDescriptor, ancestorTy
   group.appendChild(heading);
   for (const [index, field] of labels.entries()) {
     if (!Array.isArray(field.path) || !field.path.length || field.type == null) continue;
-    const row = buildInlineTypeRow(field.path.join('.'), field.type, path + '/bound/' + index, ancestorTypes);
+    const row = buildInlineTypeRow(field.path.join('.'), field['display-type'] ?? field.type, path + '/bound/' + index, ancestorTypes);
     row.classList.add('structured-bound-row');
     group.appendChild(row);
   }
   for (const field of editable || []) {
     if (!Array.isArray(field.path) || !field.path.length || !field['binding-id'] || !field['version-id'] || field.type == null) continue;
     const label = field.path.join('.');
-    const row = buildInlineTypeRow(label, field.type, path + '/occupied/' + field['binding-id'], ancestorTypes);
+    const row = buildInlineTypeRow(label, field['display-type'] ?? field.type, path + '/occupied/' + field['binding-id'], ancestorTypes);
     row.classList.add('structured-bound-row');
     const {text: summary, title} = structuredBindingLabel(field);
     if (summary !== null) {

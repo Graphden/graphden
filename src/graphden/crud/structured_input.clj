@@ -644,12 +644,35 @@
         (throw error)))))
 
 
+(defn- label-variables
+  "Use short names consistently across the visible subtree. Keep both the
+   actual type and its tagged picker contract intact for validation."
+  [input]
+  (let [names (volatile! {})
+        label (fn [kind variable]
+                (let [key [kind variable]]
+                  (or (get @names key)
+                      (let [index (count @names)
+                            short-name (symbol (str (char (+ (int \a) (mod index 26)))
+                                                    (when (>= index 26) (quot index 26))))]
+                        (vswap! names assoc key short-name)
+                        short-name))))]
+    (letfn [(present
+              [{:keys [type] :as node}]
+              (cond-> node
+                (and type (polymorphic? type)) (assoc :display-type (types/freshen-with type label))
+                (:fields node) (update :fields #(mapv present %))))]
+      (reduce (fn [result k]
+                (if (seq (get result k)) (update result k #(mapv present %)) result))
+              input [:fields :occupied :bound-fields :declared-fields]))))
+
+
 (defn read-subtree-input
   "Keep checked traversal links outside the client view. Only a root with
    unavailable analysis may fall back to a detached, read-only declaration."
   [storage root exec-ctx visible?]
   (let [{:keys [input links owners]} (read-projection storage root true exec-ctx visible?)]
-    (cond-> {:input input
+    (cond-> {:input (label-variables input)
              :links (if (and visible? (= :unavailable (:status input)))
                       (direct-inputs storage root)
                       links)}

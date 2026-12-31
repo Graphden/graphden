@@ -53,6 +53,7 @@ function structuredEditorField(field) {
   const edit = {
     path: field.path, type: field.type, bindingId: field['binding-id'], versionId: field['version-id'],
     scalarModes: field['scalar-input-modes'], candidateType: field['candidate-type'],
+    displayType: field['display-type'],
   };
   if (Object.hasOwn(field, 'edit-value')) edit.editValue = field['edit-value'];
   if (field['edit-value-format']) edit.editValueFormat = field['edit-value-format'];
@@ -542,6 +543,7 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
             excludeIds: [fnId],
             expectedType,
             candidateType: field.candidateType,
+            displayType: field.displayType,
             waitForCompatibility: false, // Preview checks the chosen ref in the edited scope.
             onPick(fn, candidate) {
               const picked = fn?.id ? {id: fn.id, name: candidate?.qualified || fn.name} : ref;

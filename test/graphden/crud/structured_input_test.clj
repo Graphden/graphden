@@ -466,6 +466,20 @@
     (is (thrown? clojure.lang.ExceptionInfo (#'run/check-input-contract! {:item :fn-ref})))))
 
 
+(deftest variable-labels-share-scope-without-changing-picker-identities
+  (let [callable '[:fn {:item source} result :any :unknown]
+        view {:fields [{:type callable :candidate-type [:original]}
+                       {:fields [{:type '[:list source]} {:type :source}]}]
+              :occupied [{:type 'result}]}
+        displayed (#'structured/label-variables view)]
+    (is (= '[:fn {:item a} b :any :unknown] (get-in displayed [:fields 0 :display-type])))
+    (is (= callable (get-in displayed [:fields 0 :type])))
+    (is (= [:original] (get-in displayed [:fields 0 :candidate-type])))
+    (is (= '[:list a] (get-in displayed [:fields 1 :fields 0 :display-type])))
+    (is (nil? (get-in displayed [:fields 1 :fields 1 :display-type])))
+    (is (= 'b (get-in displayed [:occupied 0 :display-type])))))
+
+
 (deftest picker-distinguishes-type-variables-from-literal-type-names
   (let [field {:name :item :kind :input-field :whole-bindable? true}
         project (fn [t] (#'structured/wire-node {[:item] field} [:item] (assoc field :type t)))]

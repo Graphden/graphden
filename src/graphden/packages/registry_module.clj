@@ -207,6 +207,34 @@
     @found))
 
 
+(defn- row-data
+  [row]
+  (dissoc row :kind :org-id))
+
+
+(defn- semantic-row
+  [kind row]
+  (let [data (dissoc (row-data row) :author-id :author-label)]
+    (into {} (remove (comp nil? val))
+          (if (= kind :input-binding) (rows/normalize data) data))))
+
+
+(defn- shared-types
+  "A content-addressed assertion can already belong to the installation.
+   Authorize its current row and verify its shape before excluding it from writes."
+  [storage catalog records]
+  (let [shared (filterv #(and (= :fn (:kind %)) (:anonymous-hash %) (owned/owned-fn-id? (:id %))) records)
+        ids (set (map :id shared))]
+    (when (seq ids)
+      (let [snapshot (view/collect-roots storage ids (tenancy/browser-source-policy storage))]
+        (stock/verify-authorized! catalog snapshot)
+        (doseq [row shared]
+          (when-not (migration/same-edn? (semantic-row :fn (dissoc row :namespace-id))
+                                         (semantic-row :fn (get-in snapshot [:fns (:id row)])))
+            (reject! :body-mismatch)))))
+    ids))
+
+
 (defn- read-module
   [ctx storage {:keys [entries]} namespaces]
   (let [local (set (map entry-label entries))
@@ -223,9 +251,11 @@
         base (update (view/collect-roots storage (distinct (concat primitives (vals dependencies))) (tenancy/browser-source-policy storage)) :bindings #(update-vals % rows/normalize))
         _ (stock/verify-authorized! catalog base)
         parsed (mapv (partial parse-group base names namespaces) (group-by :namespace entries))
-        groups (group-by :kind (mapcat :records parsed))
+        records (mapcat :records parsed)
+        shared (shared-types storage catalog records)
+        groups (group-by :kind (remove #(and (= :fn (:kind %)) (shared (:id %))) records))
         functions (mapv :id (:fn groups))
-        available (into (set functions) (keys (:fns base)))]
+        available (into (into shared functions) (keys (:fns base)))]
     (when-not (and (every? #{:fn :fn-slot :slot :input-binding} (keys groups))
                    (every? available (mapcat :external-ids parsed))
                    (not-any? owned/owned-fn-id? functions)
@@ -240,18 +270,6 @@
     (doseq [root roots]
       (when-not (= :checked (:status (run/editor-analysis ctx (view/collect-frozen root graph) root)))
         (reject! :invalid-module)))))
-
-
-(defn- row-data
-  [row]
-  (dissoc row :kind :org-id))
-
-
-(defn- semantic-row
-  [kind row]
-  (let [data (dissoc (row-data row) :author-id :author-label)]
-    (into {} (remove (comp nil? val))
-          (if (= kind :input-binding) (rows/normalize data) data))))
 
 
 (defn- matches?

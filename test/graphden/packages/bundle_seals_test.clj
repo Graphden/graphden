@@ -76,3 +76,12 @@
     (is (seq (apply sync! definitions)))
     (doseq [{:keys [name]} definitions]
       (is (uuid? (:input-type-fn-id (fn-named name))) (str name)))))
+
+
+(deftest a-copy-reuses-an-installed-anonymous-domain
+  (let [definition {:namespace "seals.t" :name :nullable-copy :parent :core.logic/coalesce :input-format 2
+                    :input {:value {:type :any :description "Primary value, used when truthy; independent of the fallback's type." :required true}
+                            :default {:type :any :description "Fallback used when value is nil or false, returned as is including nil." :required true}}
+                    :bind [] :configure [[[:value] {:type [:union :null :core.refinements/color]}]]}]
+    (is (seq (sync! definition)))
+    (is (uuid? (:input-type-fn-id (fn-named :nullable-copy))))))

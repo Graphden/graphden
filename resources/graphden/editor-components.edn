@@ -2,9 +2,10 @@
   :entries [[:initial :app.ui-account-menu/account-menu-initial]
             [:update :app.ui-account-menu/account-menu-update :menu-update-id]
             [:view :app.ui-account-menu/account-menu-view :menu-id]]
-  :bindings {:theme-accent [:ref :app.ui-theme-template/theme-accent-color]
-             :theme-canvas-background [:ref :app.ui-theme-template/theme-canvas-color]
-             :account-menu-hover [:value "#f8fafc"]}}
+  :theme-leaves {:parent :core.refinements/color-const
+                 :bindings {:theme-accent {:value [:ref :app.ui-theme-template/theme-accent-color]}
+                            :theme-canvas-background {:value [:ref :app.ui-theme-template/theme-canvas-color]}
+                            :account-menu-hover {:value [:value "#f8fafc"]}}}}
 
  {:component :account-methods :suffix "account-methods"
   :entries [[:view :app.ui-account/account-methods-view]]}

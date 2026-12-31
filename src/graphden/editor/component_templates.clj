@@ -119,24 +119,36 @@
                                [:role :fn-id] [[:value role] [:ref (reference id)]])])) roles))))
 
 
+(defn- theme-parents
+  [theme]
+  (into {}
+        (for [reference (distinct (keep #(get-in % [:theme-leaves :parent]) shipped/templates))
+              :let [module (str/replace (namespace reference) "." "/")
+                    label (keyword (name reference))
+                    parent (some #(when (= label (:name %)) %) (installed-definitions module))]]
+          (do
+            (when-not (:input parent)
+              (throw (ex-info "Installed UI templates are unavailable" {:type :browser-plan/unsupported})))
+            [reference (assoc parent :namespace theme)]))))
+
+
 (defn- copy-template
-  [root theme {:keys [component suffix entries bindings]}]
+  [root parents relocate {:keys [component suffix entries theme-leaves]}]
   (let [path (namespace (get-in config/component-contracts [component :reference]))
         destination (str root "." suffix)
-        relocate (fn [target]
-                   (cond
-                     (= target :core.refinements/color-const) (keyword theme "color-const")
-                     (= "app.ui-theme-template" (namespace target)) (keyword theme (name target))
-                     :else target))]
+        {:keys [parent bindings]} theme-leaves]
     (when-not (every? #(= path (namespace (second %))) entries)
       (throw (ex-info "Inconsistent UI template namespace" {:component component})))
     (mapv (fn [definition]
-            (let [value (get bindings (:name definition))]
-              (rebase/rewrite-references
-                (cond-> definition
-                  value (dissoc :public-names)
-                  value (assoc :bind {:value value}))
-                relocate)))
+            ;; Replacing the whole binding also replaces its input contract.
+            ;; The source may have a different arity or public projection.
+            (rebase/rewrite-references
+              (if-let [bind (get bindings (:name definition))]
+                (merge (select-keys definition [:namespace :name :description])
+                       (select-keys (parents parent) [:input :return-type])
+                       {:parent parent :bind bind})
+                definition)
+              relocate))
           (copy-module (str/replace path "." "/") destination))))
 
 
@@ -153,21 +165,19 @@
   "Copy the shipped component closures and their shared theme into a personal namespace."
   [root]
   (let [theme (str root ".theme")
-        color-const (some #(when (= :color-const (:name %)) %) (installed-definitions "core/refinements"))
-        color-parent (keyword theme "color-const")
-        theme-definitions (mapv #(rebase/rewrite-references
-                                   % (fn [reference]
-                                       (if (= :core.refinements/color-const reference)
-                                         color-parent reference)))
+        parents (theme-parents theme)
+        relocate (fn [target]
+                   (if (or (contains? parents target) (= "app.ui-theme-template" (namespace target)))
+                     (keyword theme (name target))
+                     target))
+        theme-definitions (mapv #(rebase/rewrite-references % relocate)
                                 (copy-module "app/ui-theme-template" theme))
         configuration (assoc (manifest root :ui (map #(keyword root (str "_" (:suffix %) "-descriptor")) shipped/templates))
                              :description "Your ordinary component manifest. Each descriptor selects entry identities; browser effects remain host-owned.")]
-    (when-not color-const
-      (throw (ex-info "Installed UI templates are unavailable" {:type :browser-plan/unsupported})))
     (definition-closure
-      (into [(assoc color-const :namespace theme) configuration]
+      (into (conj (vec (vals parents)) configuration)
             (concat (component-descriptors root) theme-definitions
-                    (mapcat (partial copy-template root theme) shipped/templates)))
+                    (mapcat (partial copy-template root parents relocate) shipped/templates)))
       [(keyword root "ui") (keyword theme "theme")])))
 
 

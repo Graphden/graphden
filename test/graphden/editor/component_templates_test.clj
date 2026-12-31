@@ -57,8 +57,12 @@
            (get-in by-name [[theme :color-const] :return-type])))
     (is (= (keyword theme "color-const")
            (get-in by-name [[theme :theme-accent-color] :parent])))
-    (is (= (keyword theme "color-const")
-           (get-in by-name [[menu :account-menu-hover] :parent])))
+    (doseq [label [:theme-accent :theme-canvas-background :account-menu-hover]
+            :let [leaf (get by-name [menu label])]]
+      (is (= (keyword theme "color-const") (:parent leaf)))
+      (is (= (:input (get by-name [theme :color-const])) (:input leaf)))
+      (is (= #{:value} (set (keys (:bind leaf)))))
+      (is (not (contains? leaf :public-names))))
     (is (= [:ref (keyword theme "theme-accent-color")] (color :theme-accent)))
     (is (= [:ref (keyword theme "theme-canvas-color")] (color :theme-canvas-background)))
     (is (= [:value "#f8fafc"] (color :account-menu-hover))

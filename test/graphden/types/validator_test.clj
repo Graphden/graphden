@@ -229,3 +229,13 @@
     (is (thrown? clojure.lang.ExceptionInfo (validator/validate! [:tuple :int] (repeat 1))))
     (is (= [] (validator/validate! [:tuple] [])))
     (is (thrown? clojure.lang.ExceptionInfo (validator/build [:tuple :fn])))))
+
+
+(deftest mixed-registry-keys-preserve-all-invalid-positions
+  (let [check (validator/build [:map [:union :text :keyword :uuid] :any])
+        registry (array-map "a" 0 42 1 :b 2 (random-uuid) 3 false 4)]
+    (is (= [{:path [1 :key] :code :type-mismatch} {:path [4 :key] :code :type-mismatch}]
+           (try (check registry)
+                (catch clojure.lang.ExceptionInfo error (:errors (ex-data error))))))
+    (let [valid (dissoc registry 42 false)]
+      (is (identical? valid (check valid))))))

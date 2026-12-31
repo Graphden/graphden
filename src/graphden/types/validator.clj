@@ -156,13 +156,23 @@
    Remember only the last successful key check by identity. The weak reference
    neither retains request data nor hashes or realizes any map values."
   [key-type check]
-  (let [stable? (every? #{:keyword :text :uuid} (or (types/union-members key-type) [key-type]))
+  (let [arms (or (types/union-members key-type) [key-type])
+        stable? (every? #{:keyword :text :uuid} arms)
+        valid-key? (when stable? (apply some-fn (map types/runtime-predicates arms)))
         last-valid (volatile! (WeakReference. nil))]
     (fn [value p]
       (if (identical? value (WeakReference/.get @last-valid))
         []
-        (let [errors (into [] (mapcat (fn [[i key]] (check key (conj p i :key))))
-                           (map-indexed vector (keys value)))]
+        ;; Do not allocate a path, pair and union diagnostics for every
+        ;; valid registry key. Keep original positions for rejected keys.
+        (let [errors (loop [remaining (seq (keys value)) i 0 errors []]
+                       (if remaining
+                         (let [k (first remaining)]
+                           (recur (next remaining) (inc i)
+                                  (if (and valid-key? (valid-key? k))
+                                    errors
+                                    (into errors (check k (conj p i :key))))))
+                         errors))]
           (when (and stable? (empty? errors) (= PersistentHashMap (class value)))
             (vreset! last-valid (WeakReference. value)))
           errors)))))

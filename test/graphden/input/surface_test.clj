@@ -42,6 +42,16 @@
     (is (= {:status :unavailable} (structured/project ctx owner)))))
 
 
+(deftest incremental-binding-preserves-existing-occupancy-test
+  (let [{:keys [owner context]} (ref-fixture)
+        public (:public-input (analysis/analyze-effective-input context owner))
+        state (surface/bind-input context public {:user {:name "Ada"}} options)]
+    (is (= (:bindings public) (surface/bind-input context public {} options)))
+    (is (= state (surface/bind-input context public state {} options)))
+    (is (thrown? clojure.lang.ExceptionInfo
+          (surface/bind-input context public state {:user {:name "Grace"}} options)))))
+
+
 (deftest dependency-input-name-never-reopens-the-same-named-result-field-test
   (let [{:keys [owner user result-name input-name edge context]} (ref-fixture)
         graph (analysis/analyze-effective-input context owner)

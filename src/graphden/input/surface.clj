@@ -581,7 +581,7 @@
    grammar and occupancy algebra. This is separate from declared source :bind.
    options supplies :name->id and :binding-id; no rows are persisted. Optional
    state permits incremental edits and defaults to the analyzed occupancy."
-  ([ctx surface form options] (bind-input ctx surface (:bindings surface) form options))
+  ([ctx surface form options] (bind-input ctx surface {} form options))
   ([ctx surface state form options]
    (validate-snapshot! ctx surface)
    (letfn [(bind-node

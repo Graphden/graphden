@@ -80,11 +80,12 @@
   [targets paths {:keys [parent input input-format] :as entry}]
   (when-not (and (= 2 input-format) (qualified-keyword? parent) (map? input)
                  (every? #{:namespace :name :input-format :description :parent :input :bind :alias-sources
-                           :alias-order :shared-order :lambda-params :return-type :configure} (keys entry)))
+                           :alias-order :shared-order :lambda-params :return-type :configure :public-names} (keys entry)))
     (reject! :unsupported-declaration))
   (cond-> (-> entry
               (dissoc :input-format)
               (update :namespace paths)
+              (update :parent #(get targets % %))
               (update :bind #(update-vals (path-map %) (partial relocate-form targets))))
     (contains? entry :configure) (update :configure path-map)))
 
@@ -191,14 +192,25 @@
                                 (assoc % :namespace-id (namespaces path)) %) records)))))
 
 
+(defn- type-dependencies
+  "Collect nominal leaves, including nested fields and callable signatures.
+   Record keys, default values and refinement operands are not references."
+  [entries]
+  (let [found (volatile! #{})
+        visit (fn [leaf] (when (keyword? leaf) (vswap! found conj leaf)) leaf)
+        walk #(nominal/walk-type % visit (constantly nil) 0)]
+    (doseq [entry entries]
+      (transform-types entry walk)
+      (when-let [element (:list entry)] (walk element))
+      (doseq [field (vals (:type entry))]
+        (walk (if (map? field) (:type field) field))))
+    @found))
+
+
 (defn- read-module
   [ctx storage {:keys [entries]} namespaces]
-  (let [aliases (mapcat (comp vals :alias-sources) entries)
-        local (set (map entry-label entries))
-        types (concat (map :type aliases) (map :return-type entries) (map :list entries)
-                      (mapcat (comp vals :type) entries)
-                      (mapcat (comp vals :configure) entries))
-        labels (map #(if (map? %) (:type %) %) types)
+  (let [local (set (map entry-label entries))
+        labels (type-dependencies entries)
         primitives (keep (ids/primitive-fn-ids) labels)
         refs (concat (keep :parent entries) (filter qualified-keyword? labels)
                      (mapcat references (mapcat (comp vals :bind) entries)))

@@ -98,3 +98,18 @@
                      (assoc caller :bind [])
                      (assoc-in caller [:bind :then] [:ref :demo/missing])]]
       (is (thrown? clojure.lang.ExceptionInfo (registry/relocate-declarations [changed target]))))))
+
+
+(deftest relocate-a-local-parent-without-rewriting-input-names
+  (let [owner (assoc entry :parent :demo/callee :public-names {[:a :b] :result})
+        copy (first (:entries (relocate [owner callee])))]
+    (is (= (keyword "demo@1-0-0" "callee") (:parent copy)))
+    (is (= (:public-names owner) (:public-names copy)))))
+
+
+(deftest installed-dependencies-include-nested-types-only-in-type-positions
+  (let [definition {:input {:field {:type [:list {:nested :lib/item}] :default :data/example}}
+                    :return-type [:fn {:arg :lib/arg} [:refine :text [:not= :data/literal]]]
+                    :configure {[:field] {:description "test"}}
+                    :bind {:field [:value :data/only]}}]
+    (is (= #{:lib/item :lib/arg :text} (#'registry/type-dependencies [definition])))))

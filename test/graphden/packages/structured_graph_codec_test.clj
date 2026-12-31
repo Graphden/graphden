@@ -1137,6 +1137,18 @@
     (is (= source (get-in rows [link :ref-fn-id])))
     (is (= module-id (get-in rows [(get-in rows [source :input-type-fn-id]) :namespace-id])))
     (is (= "Ada" (get-in rows [source-binding :value])))
+    (testing "public labels may expose a verified local free field, never an occupied or missing path"
+      (let [exposed (-> module
+                        (assoc-in [:fns 1 :bind] {})
+                        (assoc-in [:fns 0 :public-names] {[:value :value] :message}))
+            row (first (filter :public-root (:records (parse exposed))))]
+        (is (= "message" (:public-name row)))
+        (is (= [link] (:scope-path row)))
+        (is (= consumer (:fn-id row)))
+        (doseq [bad [(assoc-in exposed [:fns 1 :bind] {:value [:value "taken"]})
+                     (assoc-in exposed [:fns 0 :public-names] {[:value :unknown] :bad})
+                     (assoc-in exposed [:fns 0 :public-names] {[:value :value] [:project [:value :unknown]]})]]
+          (is (thrown? clojure.lang.ExceptionInfo (parse bad))))))
     (testing "a public alias retains a separately typed physical source on a checked path"
       (let [path [:value :argument]
             port {:type :text :required false :description nil}
@@ -1823,3 +1835,21 @@
         (is (= "validation-error/structured-parent" (:error body)))
         (is (re-find #"installed parent" (:message body)))
         (is (not (re-find #"private-parent" (:body unavailable))))))))
+
+
+(deftest direct-alias-can-preserve-an-unconstrained-generic-input
+  (let [domain '[:union :null [:list a]]
+        field-id (random-uuid)
+        physical (random-uuid)
+        resolve-row (fn [t]
+                      (first (#'installed-module/alias-fields
+                              {} (ids/primitive-fn-ids) source
+                              {:input {:items {:type :any :required false :description nil}}
+                               :bind {:coll [:project [:items]]}}
+                              {:fields [{:name :coll :id field-id :type t :type-id physical}]})))
+        row (resolve-row domain)]
+    (is (= (ids/primitive-fn-id :any) (:type-fn-id row)))
+    (is (= field-id (:source-slot-id row)))
+    (is (= physical (:type-fn-id (resolve-row :text))))
+    (is (= physical (:type-fn-id (resolve-row '[:secret a]))))
+    (is (= physical (:type-fn-id (resolve-row '[:fn {:item a} a]))))))

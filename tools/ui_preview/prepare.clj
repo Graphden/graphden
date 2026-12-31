@@ -34,17 +34,52 @@
      data)))
 
 
+(defn- read-source
+  [project path]
+  (edn/read-string (slurp (io/file project "resources/packages" path))))
+
+
+(defn- dependency-names
+  "Qualify unambiguous dependencies from the same package sources as the preview."
+  [project]
+  (let [declarations (for [package ["core" "web"]
+                           module (:modules (read-source project (str package "/package.edn")))
+                           :let [source (read-source project (str package "/" module "/fns.edn"))]
+                           definition (:fns source)
+                           :let [label (:name definition)]]
+                       [label (keyword (:namespace source) (name label))])]
+    (into {} (keep (fn [[label rows]] (when (= 1 (count rows)) [label (second (first rows))])))
+          (group-by first declarations))))
+
+
 (defn- pure-definitions
-  [project account-menu? picker?]
-  (mapcat (fn [[module-name roots]]
-            (let [module (edn/read-string (slurp (io/file project "resources/packages/app" module-name "fns.edn")))
-                  source (:namespace module)
-                  definitions (mapv #(assoc % :namespace source) (:fns module))]
-              (rebase/definition-closure definitions (mapv #(keyword source (name %)) roots))))
-          (cond-> [(if account-menu?
-                     ["ui-account-menu" [:account-menu-initial :account-menu-update :account-menu-view]]
-                     ["ui-preview" [:menu-initial :menu-update :menu-view]])]
-            picker? (conj ["ui-fn-picker" [:picker-view]]))))
+  [project destination account-menu? picker? entries]
+  (let [dependencies (dependency-names project)
+        modules (cond-> [(if account-menu? ["ui-account-menu" (vals entries)] ["ui-preview" (vals entries)])]
+                  picker? (conj ["ui-fn-picker" [:picker-view]]))
+        source-path (:namespace (read-source project (str "app/" (ffirst modules) "/fns.edn")))
+        copy (fn [[module-name roots]]
+               (let [module (read-source project (str "app/" module-name "/fns.edn"))
+                     source (:namespace module)
+                     definitions (mapv #(assoc % :namespace source) (concat (:private-fns module) (:fns module)))
+                     closure (rebase/definition-closure definitions (mapv #(keyword source (name %)) roots))
+                     names (set (map :name closure))
+                     qualify (fn [ref]
+                               (if (or (names ref) (= source (namespace ref)))
+                                 (keyword source-path (name ref))
+                                 (dependencies ref ref)))]
+                 (mapv #(assoc (rebase/rewrite-references % qualify)
+                               :namespace destination :source-namespace source-path) closure)))
+        definitions (into [] (mapcat copy) modules)]
+    (when-not (= (count definitions) (count (set (map :name definitions))))
+      (throw (ex-info "Preview modules declare conflicting names" {})))
+    (if account-menu?
+      definitions
+      (let [module (read-source project "app/ui-preview/fns.edn")
+            exporter (first (filter #(= :browser-plan-export (:name %)) (:fns module)))]
+        (conj definitions {:name :browser-plan :namespace destination :source-namespace source-path
+                           :parent (keyword source-path (name (:name exporter))) :input (:input exporter)
+                           :bind (update-vals entries #(vector :ref (keyword source-path (name %))))})))))
 
 
 (defn- validate-plan!
@@ -68,25 +103,25 @@
     (throw (ex-info "The running prototype lacks browser-plan-export; rebuild this worktree first" {})))
   (let [graph-namespace (str root ".review_" (subs (str (random-uuid)) 0 8))
         project (java.io.File/.getParentFile (java.io.File/.getParentFile (java.io.File/.getParentFile (java.io.File/.getCanonicalFile (io/file *file*)))))
-        pure (pure-definitions project account-menu? picker?)
         entries (if account-menu?
                   {:initial :account-menu-initial :update :account-menu-update :view :account-menu-view}
                   {:initial :menu-initial :update :menu-update :view :menu-view})
         expected (into {} (map (fn [[entry n]] [entry (str (ids/fn-id graph-namespace n))])) entries)
-        definitions (cond-> (mapv #(assoc % :namespace graph-namespace) pure)
-                      (not account-menu?)
-                      (conj {:name :browser-plan :namespace graph-namespace
-                             :parent :app.ui-preview/browser-plan-export :args entries}))
+        definitions (pure-definitions project graph-namespace account-menu? picker? entries)
         encoded-branch (java.net.URLEncoder/encode branch "UTF-8")
         query (str "branch=" encoded-branch "&initial=" (:initial expected)
                    "&update=" (:update expected) "&view=" (:view expected))
         picker-id (when picker? (str (ids/fn-id graph-namespace :picker-view)))
         plan-id (str (ids/fn-id graph-namespace :browser-plan))
-        result (request url :post (str "/api/import/graph?target=" encoded-branch "&create=true")
-                        (pr-str {:fns definitions}))]
+        created (:branch (request url :post "/api/branches"
+                                  (json/generate-string {:name branch :base-branch-id "main"}) "application/json"))]
+    (when-not (and (:id created) (= branch (:name created)))
+      (throw (ex-info "Missing preview branch receipt" {})))
     (try
-      (when (seq (:skipped-owned result))
-        (throw (ex-info "Preview import unexpectedly referenced package-owned identities" {})))
+      (let [result (request url :post (str "/api/import/graph?target=" encoded-branch)
+                            (pr-str {:fns definitions}))]
+        (when (seq (:skipped-owned result))
+          (throw (ex-info "Preview import unexpectedly referenced package-owned identities" {}))))
       (if account-menu?
         (validate-plan! url query expected)
         (let [plan (:result (request url :post (str "/api/execute?branch=" encoded-branch)
@@ -107,7 +142,9 @@
                            "&graph=" graph-namespace "&plan=" plan-id))}
         (not account-menu?) (assoc :plan-id plan-id))
       (catch Exception error
-        (try (request url :delete (str "/api/branches/" encoded-branch) nil)
+        (try (when (some #(= (select-keys created [:id :name]) (select-keys % [:id :name]))
+                         (:branches (request url :get "/api/branches" nil)))
+               (request url :delete (str "/api/branches/" encoded-branch) nil))
              (catch Exception cleanup-error
                (throw (ex-info "Preview preparation failed; remove its temporary branch manually"
                                {:branch branch :cleanup-status (:status (ex-data cleanup-error))} error))))

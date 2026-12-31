@@ -23,9 +23,10 @@ async function refusesBeforeWriting({headers = {}, status = 200, body, message, 
   } finally { await new Promise((resolve) => server.close(resolve)); }
 }
 
-async function preparesAccountMenu({rejectExport = false, picker = false, generic = false} = {}) {
+async function preparesAccountMenu({rejectExport = false, rejectImport = false, replaced = false, picker = false, generic = false} = {}) {
   const requests = [];
   let imported = '';
+  const branch = {name: 'review-fixture', id: 'temporary'};
   const exporterId = await promisify(execFile)('bb', ['-cp', 'src', '-e',
     '(require \'[graphden.packages.records.ids :as ids]) (print (str (ids/fn-id "app.ui-preview" :browser-plan-export)))'],
   {cwd: path.resolve(__dirname, '../..'), timeout: 15000});
@@ -34,11 +35,15 @@ async function preparesAccountMenu({rejectExport = false, picker = false, generi
     requests.push([request.method, uri.pathname]);
     let body;
     let status = 200;
-    if (uri.pathname === '/api/branches') body = {branches: []};
+    if (uri.pathname === '/api/branches' && request.method === 'POST') body = {branch};
+    else if (uri.pathname === '/api/branches') body = {branches: imported
+      ? [replaced ? {...branch, id: 'replacement'} : branch] : []};
     else if (uri.pathname === '/api/graph/entities') body = {fns: [{id: exporterId.stdout}]};
     else if (request.method === 'POST' && uri.pathname === '/api/import/graph') {
       for await (const chunk of request) imported += chunk;
-      body = {imported: true};
+      assert.equal(uri.searchParams.has('create'), false);
+      status = rejectImport ? 400 : 200;
+      body = rejectImport ? {reason: 'invalid-declaration'} : {imported: true};
     } else if (uri.pathname === '/api/execute') {
       const namespace = imported.match(/:namespace "([^"]+)"/)[1];
       const entries = await promisify(execFile)('bb', ['-cp', 'src', '-e',
@@ -63,7 +68,8 @@ async function preparesAccountMenu({rejectExport = false, picker = false, generi
     const run = promisify(execFile)('bb', ['-cp', 'src', 'tools/ui_preview/prepare.clj',
       ...(generic ? [] : ['--account-menu']), ...(picker ? ['--picker'] : []), url, 'review-fixture', 'user.account-menu'],
     {cwd: path.resolve(__dirname, '../..'), timeout: 15000});
-    if (rejectExport) await assert.rejects(run, (error) => error.code === 1 && /visibility-denied/.test(error.stderr));
+    if (rejectImport) await assert.rejects(run, (error) => error.code === 1 && /invalid-declaration/.test(error.stderr));
+    else if (rejectExport) await assert.rejects(run, (error) => error.code === 1 && /visibility-denied/.test(error.stderr));
     else {
       const prepared = JSON.parse((await run).stdout);
       const editor = new URL(prepared.url);
@@ -94,10 +100,13 @@ async function preparesAccountMenu({rejectExport = false, picker = false, generi
       assert.match(imported, /:name :account-menu-view/);
       assert.doesNotMatch(imported, /:name :browser-plan\b/);
     }
-    assert.deepEqual(requests, [['GET', '/api/branches'], ['GET', '/api/graph/entities'],
-      ['POST', '/api/import/graph'], generic ? ['POST', '/api/execute'] : ['GET', '/ui-preview/plan'],
+    assert.match(imported, /:source-namespace "/);
+    assert.doesNotMatch(imported, /:args \{/);
+    assert.deepEqual(requests, [['GET', '/api/branches'], ['GET', '/api/graph/entities'], ['POST', '/api/branches'],
+      ['POST', '/api/import/graph'], ...(rejectImport ? [] : [generic ? ['POST', '/api/execute'] : ['GET', '/ui-preview/plan']]),
       ...(picker && !rejectExport ? [['GET', '/ui-preview/plan']] : []),
-      ...(rejectExport ? [['DELETE', '/api/branches/review-fixture']] : [])]);
+      ...(rejectExport || rejectImport ? [['GET', '/api/branches']] : []),
+      ...((rejectExport || rejectImport) && !replaced ? [['DELETE', '/api/branches/review-fixture']] : [])]);
   } finally { await new Promise((resolve) => server.close(resolve)); }
 }
 
@@ -112,6 +121,8 @@ async function preparesAccountMenu({rejectExport = false, picker = false, generi
     message: /limited to self-hosted/, mode: ['--account-menu']});
   await preparesAccountMenu();
   await preparesAccountMenu({rejectExport: true});
+  await preparesAccountMenu({rejectImport: true});
+  await preparesAccountMenu({rejectImport: true, replaced: true});
   await preparesAccountMenu({picker: true});
   await preparesAccountMenu({generic: true});
   console.log('PASS: prepare guards, actual editor URL, read-only export and exact failed-copy cleanup');

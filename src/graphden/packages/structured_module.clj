@@ -26,6 +26,7 @@
     [graphden.packages.structured-capture :as capture]
     [graphden.packages.structured-graph-codec :as codec]
     [graphden.packages.structured-shared :as shared]
+    [graphden.types.core.shapes :as shapes]
     [graphden.types.field-receipt :as receipt]))
 
 
@@ -210,7 +211,15 @@
                   type (cond
                          forwarded (get-in source [:alias-sources label :type])
                          independent? (get-in input [label :type])
-                         :else override)]
+                         override override
+                         ;; A direct alias can expose an unconstrained value
+                         ;; while its reader instantiates a generic domain.
+                         ;; The projection still checks the reader's domain.
+                         (and field (= :any (get-in input [label :type]))
+                              (not (shapes/type-any? shapes/fn-type? (:type field)))
+                              (shapes/type-any? shapes/type-var? (:type field))
+                              (not (shapes/contains-secret? (:type field)))) :any
+                         :else nil)]
               (when-not (and (or field independent? forwarded) (not (and forwarded (or field independent?))) (empty? more) (not (get-in dependencies [:fields slot]))
                              (or (and field (nil? type)) (keyword? type) (and (or field independent?) (vector? type) (format/configuration-type? type))
                                  (and (or forwarded field) (rich/closed-callable-shape? type))))
@@ -363,7 +372,7 @@
 
 (defn- validate-derived!
   [dependencies id parent-ids base-input {:keys [name input return-type expects-effects lambda-params description] :as source}]
-  (when-not (and (every? #{:namespace :name :description :parent :parents :return-type :return-type-wide? :configure :input :bind :alias-order :alias-sources :shared-order :expects-effects :lambda-params :branch-local?} (keys source))
+  (when-not (and (every? #{:namespace :name :description :parent :parents :return-type :return-type-wide? :configure :input :bind :public-names :alias-order :alias-sources :shared-order :expects-effects :lambda-params :branch-local?} (keys source))
                  (simple-keyword? name) (every? uuid? parent-ids) (apply distinct? parent-ids) (uuid? base-input)
                  (or (not (contains? source :return-type)) (keyword? return-type)
                      (map? return-type) (vector? return-type))
@@ -779,17 +788,44 @@
            :binding-id (fn [scope path] (or (origins [scope path]) (binding-id scope path))))))
 
 
+(defn- public-origins
+  "Derive public rows from free fields reached through the newly linked
+   module. An imported name cannot grant access to an installed body."
+  [graph local owner labels]
+  (when-not (and (map? labels) (seq labels)) (reject! :invalid-public-labels))
+  (let [origins (into {}
+                      (for [path (keys labels)]
+                        (let [_ (when-not (vector? path) (reject! :invalid-public-labels))
+                              {[[_ prefix] target] :address :keys [edges]} (scoped-address graph owner path)]
+                          (when-not (every? (fn [{:keys [origin-fn-id target-fn-id]}]
+                                              (and (local origin-fn-id) (local target-fn-id))) edges)
+                            (reject! :invalid-public-labels))
+                          [path {:id (reduce ids/binding-id owner (concat prefix target))
+                                 :scope-path prefix :target-path target :public-root true}])))]
+    (into {}
+          (for [[path label] labels]
+            [path (if (simple-keyword? label)
+                    (assoc (origins path) :public-name (name label))
+                    (let [source (when (vector? label) (second label))
+                          donor (origins source)]
+                      (when-not (and donor (simple-keyword? (labels source)))
+                        (reject! :invalid-public-labels))
+                      (assoc (origins path) :expression-kind "projection"
+                             :projection-scope-path (:scope-path donor)
+                             :projection-path (:target-path donor))))]))))
+
+
 (defn- scoped-options
   [dependencies source {:keys [context-for] :as options}]
   (let [entries (fn [d] (when (map? (:bind d)) (filter (comp vector? key) (:bind d))))
         policies (fn [d]
                    (when (map? (:configure d))
                      (into {} (filter (fn [[path]] (and (vector? path) (next path)))) (:configure d))))
-        scoped? (fn [d] (or (seq (entries d)) (seq (policies d))))]
+        scoped? (fn [d] (or (contains? d :public-names) (seq (entries d)) (seq (policies d))))]
     (if-not (some scoped? (:fns source))
       options
       (let [local (update source :fns #(mapv (fn [d]
-                                               (cond-> d
+                                               (cond-> (dissoc d :public-names)
                                                  (seq (entries d)) (update :bind scoped/local-form)
                                                  (seq (policies d)) (update :configure (fn [config] (apply dissoc config (keys (policies d))))))) %))
             parsed (module/parse-module-v2 local options)
@@ -806,8 +842,13 @@
                                     (if (and parent (empty? other)) (update index parent conj id) index)))
                                 {} definitions)
             graph (assoc graph ::origins (capture/origins captures resolve-path definitions) ::children children)
-            contexts (into {} (for [d (:fns source) :when (scoped? d)]
-                                [(:name d) (add-scoped-context graph (context-for d) (entries d) (policies d))]))]
+            owners (into #{} (comp (filter #(= :fn (:kind %))) (map :id)) (:records parsed))
+            contexts (into {} (for [d (:fns source) :when (scoped? d)
+                                    :let [ctx (add-scoped-context graph (context-for d) (entries d) (policies d))]]
+                                [(:name d) (cond-> ctx
+                                             (contains? d :public-names)
+                                             (assoc ::module/public-origins
+                                                    (public-origins graph owners (:fn-id ctx) (:public-names d))))]))]
         {:context-for (fn [definition] (or (contexts (:name definition)) (context-for definition)))}))))
 
 

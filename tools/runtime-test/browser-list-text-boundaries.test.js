@@ -18,7 +18,7 @@ function run(op, inputs, options) {
 
 assert.throws(() => run('str', {parts: [new Map()]}), /scalar parts/);
 assert.throws(() => run('str', {parts: ['a'.repeat(1048576), 'b']}), /Invalid graph string/);
-assert.throws(() => run('str', {parts: Array(100).fill('')}, {operationLimit: 20}), /operation limit/);
+assert.throws(() => run('str', {parts: Array(100).fill('')}, {operationLimit: 20}), {code: 'graph-operation-limit', message: /operation limit/});
 assert.throws(() => run('concat', {colls: Array(100).fill([])}, {operationLimit: 20}), /operation limit/);
 assert.throws(() => run('concat', {colls: [Array(50001).fill(null)]}, {operationLimit: 100000}), /value limit/);
 assert.throws(() => run('take', {count: 1.5, coll: []}), /safe integer/);

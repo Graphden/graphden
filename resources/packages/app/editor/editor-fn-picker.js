@@ -257,8 +257,7 @@ function openFnPicker(opts) {
   list.setAttribute('role', 'listbox');
   list.setAttribute('aria-label', expected ? 'Functions, compatible first' : 'Functions');
   el.appendChild(list);
-  let lastPickerArrangement = null;
-  let lastPickerOptions = null;
+  let lastPickerView = null;
   let graphPicker = window.gdFnPickerGraph?.ready ? window.gdFnPickerGraph.mount(list, (c, bareName) => {
     const compatible = fixedCandidates ? c.compatible ?? null : expected && serverLoaded ? c.compatible !== false : null;
     const lastDot = c.qualified.lastIndexOf('.');
@@ -553,37 +552,51 @@ function openFnPicker(opts) {
     render();
   }
 
-  function render() {
+  function render(previous) {
     // `/`→`.`: qualified candidate names are dotted, but the product
     // prints the canonical `ns.path/name` spelling everywhere — accept
     // a pasted qualified name in either form.
-    const q = search.value.trim().toLowerCase().replace(/\//g, '.');
-    const arranged = (typeof pickerArrange === 'function')
+    const q = previous?.q ?? search.value.trim().toLowerCase().replace(/\//g, '.');
+    const arranged = previous?.arranged ?? ((typeof pickerArrange === 'function')
       ? pickerArrange(candidates, { q, expected, openGroups, closedGroups, showOther })
-      : { exact: [], groups: [{ ns: null, rows: candidates.slice(0, 120), open: true }], shown: 0, total: candidates.length, hiddenOther: 0 };
+      : { exact: [], groups: [{ ns: null, rows: candidates.slice(0, 120), open: true }], shown: 0, total: candidates.length, hiddenOther: 0 });
 
     // The bounded graph backend must not hide namespaces beyond its contract.
     // Release its DOM owner before returning this popup to the native renderer.
-    if (graphPicker && !graphPicker.supports(arranged)) {
+    let rendered = false;
+    if (graphPicker?.supports(arranged)) {
+      lastPickerView = {arranged, q};
+      try {
+        visibleRows = graphPicker.render(arranged, {q, expected, showOther, activeIdx});
+        rendered = true;
+      } catch (error) {
+        // A custom view can exhaust its operation budget even inside the
+        // row cap. Keep the same candidates and compatibility decisions.
+        if (error.code !== 'graph-operation-limit') {
+          closeFnPicker();
+          gdToast('Picker graph unavailable: ' + error.message);
+          return;
+        }
+      }
+    }
+    if (graphPicker && !rendered) {
       const hadListFocus = list.contains(document.activeElement);
       graphPicker.dispose();
       graphPicker = null;
       if (hadListFocus) search.focus();
     }
+    const hidden = arranged.total - arranged.shown;
+    const pending = expected && !serverLoaded && !serverFailed;
+    status.textContent = (arranged.total === 0 ? ''
+      : (arranged.shown + ' of ' + arranged.total
+         + (hidden > 0 ? (q ? ' — type more to narrow' : ' — open a namespace or type a name') : '')))
+      + (pending ? ' · checking types…' : '');
+
     if (graphPicker) {
-      lastPickerArrangement = arranged;
-      lastPickerOptions = {q, expected, showOther};
-      try { visibleRows = graphPicker.render(arranged, {...lastPickerOptions, activeIdx}); }
-      catch (error) { closeFnPicker(); gdToast('Picker graph unavailable: ' + error.message); return; }
       activeIdx = Math.min(activeIdx, Math.max(0, visibleRows.length - 1));
       const active = visibleRows[activeIdx]?.rowEl;
       if (active) search.setAttribute('aria-activedescendant', active.id);
       else search.removeAttribute('aria-activedescendant');
-      const hidden = arranged.total - arranged.shown;
-      const pending = expected && !serverLoaded && !serverFailed;
-      status.textContent = (arranged.total === 0 ? '' : arranged.shown + ' of ' + arranged.total
-        + (hidden > 0 ? q ? ' — type more to narrow' : ' — open a namespace or type a name' : ''))
-        + (pending ? ' · checking types…' : '');
       place();
       return;
     }
@@ -662,13 +675,6 @@ function openFnPicker(opts) {
       list.appendChild(t);
     }
 
-    const hidden = arranged.total - arranged.shown;
-    const pending = expected && !serverLoaded && !serverFailed;
-    status.textContent = (arranged.total === 0 ? ''
-      : (arranged.shown + ' of ' + arranged.total
-         + (hidden > 0 ? (q ? ' — type more to narrow' : ' — open a namespace or type a name') : '')))
-      + (pending ? ' · checking types…' : '');
-
     activeIdx = Math.min(activeIdx, Math.max(0, visibleRows.length - 1));
     if (visibleRows[activeIdx]) setActive(activeIdx);
     else search.removeAttribute('aria-activedescendant');
@@ -704,9 +710,8 @@ function openFnPicker(opts) {
     if (fnPickerEl !== el || !el.isConnected) return;
     // Cached presentation cannot search or change compatibility, query/IME,
     // selection values or navigation IDs.
-    if (graphPicker && lastPickerArrangement) {
-      try { visibleRows = graphPicker.render(lastPickerArrangement, {...lastPickerOptions, activeIdx}); }
-      catch (error) { closeFnPicker(); gdToast('Picker graph unavailable: ' + error.message); }
+    if (graphPicker && lastPickerView) {
+      render(lastPickerView);
       return;
     }
     window.gdRefreshPickerReturnLabels(visibleRows);

@@ -9,7 +9,7 @@ const browserGraph = require('../../resources/packages/app/ui-preview/browser-ru
 const file = path.join(__dirname, '../../resources/packages/app/editor/editor-fn-picker.js');
 const source = fs.readFileSync(file, 'utf8');
 
-async function exercise(graph) {
+async function exercise(graph, exhausted = false) {
   const doc = createDocument();
   const createElement = doc.createElement.bind(doc);
   doc.createElement = tag => {
@@ -59,6 +59,7 @@ async function exercise(graph) {
   if (graph) {
     ctx.window.gdFnPickerGraph = { ready: true, mount(list, format) {
       return { supports() { return true; }, dispose() {}, render(arranged) {
+        if (exhausted) throw Object.assign(new Error(), {code: 'graph-operation-limit'});
         graphRows = arranged.groups[0].rows.map((c, idx) => {
           const rowEl = doc.createElement('div');
           rowEl.id = 'option-' + idx;
@@ -84,7 +85,7 @@ async function exercise(graph) {
     reposition();
     assert.equal(picker.style.top, top + 'px');
   }
-  if (graph) {
+  if (graph && !exhausted) {
     assert.equal(graphRows[2].model.compatible, null, 'missing verdict is graph nil');
     assert.equal(graphRows[2].model.disabled, false);
     assert.equal(graphRows[0].model.fit, 'exact');
@@ -103,7 +104,7 @@ async function exercise(graph) {
   assert.equal(doc.querySelector('input'), input, 'formatting retains the native query control');
   assert.equal(input.value, 'unfinished IME draft', 'formatting cannot replace the query draft');
   assert.equal(doc.activeElement, input, 'formatting preserves focus');
-  if (graph) assert.equal(graphRows[0].model['return-label'], 'personal return');
+  if (graph && !exhausted) assert.equal(graphRows[0].model['return-label'], 'personal return');
   else assert.equal(doc.querySelector('.fn-picker-row-rt').textContent, '→ personal return');
   input.dispatchEvent({ type: 'keydown', key: 'ArrowDown', preventDefault() {} });
   input.dispatchEvent({ type: 'keydown', key: 'Enter', preventDefault() {} });
@@ -131,5 +132,6 @@ async function exercise(graph) {
   assert.deepEqual(requested, ['a.b/dotted.fn', '/dotted.fn']);
   await exercise(false);
   await exercise(true);
+  await exercise(true, true);
   console.log('✓ inheritance picker: graph + fallback, blocked reason, UUID selection, no binding-fit badges');
 })().catch(error => { console.error(error); process.exitCode = 1; });

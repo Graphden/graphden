@@ -615,7 +615,7 @@
       function tick() {
         remaining--;
         if (shared) shared.remaining--;
-        if (remaining < 0) throw new Error('Browser graph operation limit exceeded');
+        if (remaining < 0) throw Object.assign(new Error('Browser graph operation limit exceeded'), {code: 'graph-operation-limit'});
         if (shared && shared.remaining < 0) throw new Error('Browser graph batch operation limit exceeded');
         if (shared && ++shared.sampled >= 256) {
           shared.sampled = 0;

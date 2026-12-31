@@ -1,4 +1,4 @@
-(ns graphden.input.storage-schema-test
+(ns ^:serial graphden.input.storage-schema-test
   (:require
     [clojure.test :refer [deftest is testing]]
     [graphden.crud.request :as request]

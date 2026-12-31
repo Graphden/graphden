@@ -28,6 +28,7 @@
 
 (deftest committed-preparation-keeps-cleanup-receipt-after-publication-failure
   (let [id (random-uuid)
+        generated (random-uuid)
         namespace-id (random-uuid)
         receipt {:id id :created true :committed true :functions [id] :namespaces [namespace-id]}
         calls (atom [])
@@ -35,8 +36,8 @@
                              (fn [_ ids]
                                (swap! calls conj ids)
                                (throw (ex-info "PRIVATE exception detail" {:private "PRIVATE data"})))]
-                 (#'preparation/publish! {} nil receipt))]
-    (is (= [[id]] @calls))
+                 (#'preparation/publish! {} nil (assoc receipt ::preparation/generated [generated])))]
+    (is (= [[id generated]] @calls))
     (is (= receipt (dissoc result :publication-warnings)))
     (is (= [{:reason "Your editor configuration was created. Refresh the editor to reload its derived state."}]
            (:publication-warnings result)))))
@@ -82,7 +83,7 @@
                                          (is (= [:fn [stored]] [entity data]))
                                          (is (= {(:id row) input} access/*package-input-types*))
                                          data)]
-        (is (= [(:id row)] (preparation/create-records! {} [child]))))
+        (is (= [(:id row)] (:functions (preparation/create-records! {} [child])))))
       (with-redefs [authority/operations (constantly {})
                     inputs/authorized-call (fn [_ facts f]
                                              (is (= {:operation :editor-declarations :phase :write :children {(:id row) stored}} facts))
@@ -91,7 +92,7 @@
                                          (is (= [:fn [stored]] [entity data]))
                                          (is (= {(:id row) input} access/*package-input-types*))
                                          data)]
-        (is (= [(:id row)] (preparation/create-records! {} [child]))))
+        (is (= [(:id row)] (:functions (preparation/create-records! {} [child])))))
       (is (= [[] [] []] (collect stored nil)))
       (is (= graph (browser-input/check! installed graph)))
       (doseq [changed [(assoc stored :constraint [:fn]) (assoc stored :parent-ids [parent parent])

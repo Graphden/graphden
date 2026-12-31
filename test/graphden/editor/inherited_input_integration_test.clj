@@ -45,7 +45,7 @@
                            (cohort/with-creation storage :check child
                                                  #(writer/assert-creation-authorized! storage (dissoc child :kind)
                                                                                       (vs/current-branch-id storage)))
-                           (is (= [(:id row)] (preparation/create-records! storage records))))))
+                           (is (= [(:id row)] (:functions (preparation/create-records! storage records)))))))
     (source/with-context-snapshot
       ctx storage
       (fn [fixed authorize!]
@@ -97,7 +97,7 @@
                     :type-override-fn-id type-id :value-present false}])]
     (binding [source/*installed-inputs* catalog]
       (writer/with-write [storage :graph]
-                         (is (= [id] (preparation/create-records! storage records))))
+                         (is (= [id] (:functions (preparation/create-records! storage records)))))
       (let [graph (source/capture-nodes storage [id] (constantly nil))]
         (is (= [alias-id] (mapv :slot-id (:fn-slots graph))))
         (is (= [field] (mapv :slot-id (:bindings graph))))
@@ -135,7 +135,7 @@
     (sp/create-entity storage :fn-slot {:id (ids/fn-slot-id input field) :fn-id input :slot-id field :position 0})
     (binding [source/*installed-inputs* installed]
       (writer/with-write [storage :graph]
-                         (is (= [owner] (preparation/create-records! storage records)))))
+                         (is (= [owner] (:functions (preparation/create-records! storage records))))))
     (let [read! (fn [kind requested] (vals (sp/read-entities storage kind (vec requested))))
           query! (fn [kind requested] (sp/query-entities storage kind {:fn-id (vec requested)}))
           edges (query! :input-binding [owner])

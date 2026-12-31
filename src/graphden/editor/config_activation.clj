@@ -285,15 +285,16 @@
       (when prior-row
         (let [renamed (sp/update-entity storage :fn (:id prior-row) {:name private-name})]
           (when-not (= private-name (:name renamed)) (refuse! :write-refused))))
-      (preparation/create-records! storage (:records prepared))
-      (let [revisions (committed-revision! storage prepared prior-row private-name scope authorize!)]
+      (let [writes (preparation/create-records! storage (:records prepared))
+            revisions (committed-revision! storage prepared prior-row private-name scope authorize!)]
         (when-not (= revisions (select-keys receipt [:configuration-revision :cohort-revision]))
           (source-mismatch! :preview-revisions))
-        (when root-plan (root-plan/commit! storage root-plan))
-        (cond-> (assoc receipt :committed true)
-          root-plan (update :changed-functions into
-                            (concat (get-in root-plan [:receipt :functions])
-                                    (get-in root-plan [:receipt :changed-functions]))))))))
+        (let [root-writes (when root-plan (root-plan/commit! storage root-plan))]
+          (cond-> (assoc receipt :committed true ::preparation/generated
+                         (into (::preparation/generated writes) (::preparation/generated root-writes)))
+            root-plan (update :changed-functions into
+                              (concat (get-in root-plan [:receipt :functions])
+                                      (get-in root-plan [:receipt :changed-functions])))))))))
 
 
 (defn- run-with-current-policy

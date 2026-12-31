@@ -87,7 +87,10 @@
             result (inputs/authorized-call storage {:operation :editor-bindings :phase :write :rows bindings}
                                            #(access/with-binding-creates branch bindings write!))]
         (when-not (= (mapv :id bindings) (mapv :id result)) (refuse! :write-refused))))
-    (mapv :id (filter #(= :fn (:kind %)) records))))
+    ;; The receipt lists authored functions. Storage may also have written
+    ;; descriptors and list constructors needed by immediate subtree reads.
+    (let [ids (mapv :id (filter #(= :fn (:kind %)) records))]
+      {:functions ids ::generated (into [] (comp (map :id) (remove (set ids))) (:fn groups))})))
 
 
 (defn- prepare-in-transaction
@@ -107,9 +110,9 @@
             (let [created-home? (nil? namespace-row)
                   namespace-row (personal-home/ensure-current! storage)
                   prepared (prepared-records storage namespace-row selected authorize! policy)
-                  ids (create-records! storage (:records prepared))]
-              {:id (:id prepared) :created true :committed true :functions ids
-               :namespaces (if created-home? [(:id namespace-row)] [])}))
+                  writes (create-records! storage (:records prepared))]
+              (assoc writes :id (:id prepared) :created true :committed true
+                     :namespaces (if created-home? [(:id namespace-row)] []))))
           {:id resolution/defaults-id :created false :functions [] :namespaces []})))))
 
 
@@ -118,11 +121,13 @@
    cleanup receipt even if derived-state publication fails."
   [ctx storage result]
   (let [ids (vec (distinct (concat (:functions result) (:changed-functions result))))
-        namespaces (:changed-namespaces result)]
+        namespaces (:changed-namespaces result)
+        generated (::generated result)
+        result (dissoc result ::generated)]
     (if (and (empty? ids) (empty? namespaces))
       result
       (try
-        (when (seq ids) (context/invalidate-graph-cache! ctx ids))
+        (when (seq ids) (context/invalidate-graph-cache! ctx (into ids generated)))
         (when (seq ids) (recheck/record-imported-fn-types! ctx (versioned/current-branch-id storage) ids))
         (when (seq ids)
           (invalidation/notify-after-bulk-write! ctx storage

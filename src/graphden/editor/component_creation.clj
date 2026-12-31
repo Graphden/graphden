@@ -241,25 +241,26 @@
     (let [graph (bundle/graph records)
           expected (or (expected-source/canonical-graph storage graph)
                        (refuse! :expected-source-unavailable 422))
-          ids (try (preparation/create-records! storage records)
-                   (catch clojure.lang.ExceptionInfo error
-                     (if (= :write-refused (:reason (ex-data error)))
-                       (refuse! :write-refused 403)
-                       (throw error))))
+          writes (try (preparation/create-records! storage records)
+                      (catch clojure.lang.ExceptionInfo error
+                        (if (= :write-refused (:reason (ex-data error)))
+                          (refuse! :write-refused 403)
+                          (throw error))))
           authorize! (tenancy/browser-source-policy storage)]
       ;; A whole UI contains more owners than a single browser closure.
       ;; Verify the fixed manifest in bounded reads inside the writer.
-      (doseq [batch (partition-all chunk-size ids)]
+      (doseq [batch (partition-all chunk-size (:functions writes))]
         (when-not (contract/matches? expected (source/capture-nodes storage batch authorize!) (set batch))
-          (refuse! :write-source-mismatch 422))))
-    {:ok true :committed true :manifest (wire-manifest (:manifest prepared))}))
+          (refuse! :write-source-mismatch 422)))
+      {:ok true :committed true :manifest (wire-manifest (:manifest prepared))
+       ::preparation/generated (::preparation/generated writes)})))
 
 
 (defn- publish
   [ctx storage result]
   (let [fn-ids (mapv #(request/parse-uuid-or-clear (:id %)) (get-in result [:manifest :functions]))]
     (try
-      (context/invalidate-graph-cache! ctx fn-ids)
+      (context/invalidate-graph-cache! ctx (into fn-ids (::preparation/generated result)))
       (recheck/record-imported-fn-types! ctx (versioned/current-branch-id storage) fn-ids)
       (when (seq fn-ids)
         (invalidation/notify-after-bulk-write! ctx storage
@@ -296,11 +297,11 @@
         result (shield/run-bulk! #(commit-copy! ctx storage input))]
     ;; Registry publication is a separate, bounded post-commit operation.
     ;; Keep the cleanup receipt even if the derived view cannot be refreshed.
-    (if (:committed result)
-      (try
-        (shield/run-bulk! #(publish ctx storage result))
-        (catch clojure.lang.ExceptionInfo error
-          (if (= :abort-shield/timeout (:type (ex-data error)))
-            (assoc result :publication-incomplete? true)
-            (throw error))))
-      result)))
+    (dissoc (if (:committed result)
+              (try
+                (shield/run-bulk! #(publish ctx storage result))
+                (catch clojure.lang.ExceptionInfo error
+                  (if (= :abort-shield/timeout (:type (ex-data error)))
+                    (assoc result :publication-incomplete? true)
+                    (throw error))))
+              result) ::preparation/generated)))

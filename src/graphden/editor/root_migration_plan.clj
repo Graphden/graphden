@@ -189,6 +189,6 @@
     (let [renamed (sp/update-entity storage :fn (:id prior-row) {:name prior-name})]
       (when-not (= prior-name (:name renamed))
         (refuse! :write-refused))))
-  (preparation/create-records! storage (:records prepared))
-  (verify-committed! storage plan)
-  (assoc receipt :committed true))
+  (let [writes (preparation/create-records! storage (:records prepared))]
+    (verify-committed! storage plan)
+    (assoc receipt :committed true ::preparation/generated (::preparation/generated writes))))

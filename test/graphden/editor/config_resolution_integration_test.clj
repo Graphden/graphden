@@ -422,7 +422,7 @@
                                second-plan (preparation/prepared-records storage home {} authorize! policy nonce)]
                            (is (= (:records first-plan) (:records second-plan)))
                            (is (= (:id first-plan) (:id second-plan)))
-                           (is (= [(:id first-plan)] (preparation/create-records! storage (:records first-plan))))
+                           (is (= [(:id first-plan)] (:functions (preparation/create-records! storage (:records first-plan)))))
                            (binding [versioned/*tombstone-delete?* true]
                              (sp/delete-entity storage :fn (:id first-plan)))
                            (is (nil? (sp/read-entity storage :fn (:id first-plan))))

@@ -9,6 +9,7 @@
     [graphden.storage.protocol.core :as sp]
     [graphden.storage.tx :as tx]
     [graphden.tenancy.context :as tenancy]
+    [graphden.test-infra.shared-container :as shared]
     [graphden.versioning.storage.core :as vs]
     [graphden.versioning.storage.decorated-stack-test :as decorated]
     [next.jdbc :as jdbc]))
@@ -17,9 +18,9 @@
 (use-fixtures :once (setup/create-container-fixture))
 
 
-(use-fixtures :each (fn [test-fn]
-                      (binding [tenancy/*current-principal* {:authenticated? true :user-id (random-uuid)}]
-                        (test-fn))))
+(use-fixtures :each shared/with-storage-cleanup (fn [test-fn]
+                                                  (binding [tenancy/*current-principal* {:authenticated? true :user-id (random-uuid)}]
+                                                    (test-fn))))
 
 
 (defn- new-storage

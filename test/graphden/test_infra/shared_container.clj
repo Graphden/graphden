@@ -155,17 +155,12 @@
 
 
 (def ^:private created-storages
-  "Every per-NS test storage the bootstrap helpers hand out, tracked so
-   the post-run hook can close any a namespace forgot to. An unclosed
-   storage keeps its HikariCP pool alive for the whole JVM — but at the
-   test pool-size of 2 that is only ~few-MB total across the suite (a
-   before/after measurement put it inside GC noise), NOT the ~177 MB of
-   `finding H`, which is the fixed working set of a fully-loaded test JVM
-   (compiled packages + registries + golden bootstrap), not a leak. This
-   backstop is cheap insurance so the footprint can't grow if the pool
-   size is raised or many leaking namespaces are added later; most `:once`
-   fixtures already close their own storage in a `finally`."
+  "Suite-end fallback for storages created without a fixture or left open
+   after a failed close."
   (atom #{}))
+
+
+(def ^:dynamic ^:private *fixture-storages* nil)
 
 
 (def ^:private teardown-progress (atom nil))
@@ -176,7 +171,22 @@
    a create call inline. Idempotent (set semantics)."
   [storage]
   (swap! created-storages conj storage)
+  (when *fixture-storages* (swap! *fixture-storages* conj storage))
   storage)
+
+
+(defn with-storage-cleanup
+  "Close pools owned by this fixture without touching parallel or outer tests."
+  [f]
+  (binding [*fixture-storages* (atom #{})]
+    (try
+      (f)
+      (finally
+        (doseq [storage @*fixture-storages*]
+          (try
+            (sp/close storage)
+            (swap! created-storages disj storage)
+            (catch Exception e (log/warn e "Retrying fixture storage close at suite teardown"))))))))
 
 
 (defn close-all-storages!
@@ -470,7 +480,7 @@
             ns-cfg (ensure-ns-database! test-ns)]
         (with-bindings {container-var (get-container)
                         #'*ns-db-config* ns-cfg}
-          (f))))))
+          (with-storage-cleanup f))))))
 
 
 ;; =============================================================================

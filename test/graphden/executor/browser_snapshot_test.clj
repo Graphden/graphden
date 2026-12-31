@@ -768,6 +768,16 @@
         (export (assoc f :policy policy))
         (let [one-pass @calls]
           (is (pos? one-pass))
+          (let [reordered (-> f
+                              (assoc :policy policy)
+                              (update-in [:snapshot :graph]
+                                         (fn [graph]
+                                           (reduce (fn [g k]
+                                                     (if (contains? g k) (update g k (comp vec reverse)) g))
+                                                   graph [:fns :slots :fn-slots :bindings :list-items :input-bindings])))
+                              (update-in [:snapshot :namespaces] (comp vec reverse)))]
+            (is (map? (export reordered)))
+            (is (= one-pass @calls) "Batch row order must not force another checker pass"))
           (doseq [changed [(with-constraint "aux-type" [:union :int :null])
                            (with-constraint "aux-tag" [:marker-def {:hide-result? true}])
                            (assoc f :policy (assoc policy :type-recheck {:status :running :pending-ids #{}}))]]

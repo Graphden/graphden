@@ -474,26 +474,42 @@
           (reject! :snapshot-check-failed {}))))))
 
 
+(defn- ordered-snapshot
+  "Batch reads have no row order. Use the same identity order for policy,
+   checking and export. Positions are stored on membership and list rows.
+   Never reorder parents, literal values or other sequences inside a row."
+  [snapshot]
+  (let [ordered #(vec (sort-by :id %))]
+    (reduce (fn [s table]
+              (if (contains? (:graph s) table)
+                (update-in s [:graph table] ordered)
+                s))
+            (update snapshot :namespaces ordered)
+            [:fns :slots :fn-slots :bindings :list-items :input-bindings])))
+
+
 (defn validate-source!
   "Validate a manifest source under the same isolated provenance/type policy
    as component plans. No manifest graph is evaluated or returned to clients."
   [snapshot root policy]
-  (checked-source snapshot {:manifest root} policy true
-                  (fn [{:keys [allow-fn?]}]
-                    (let [forward (:forward-deps (snapshot-dependencies (:graph snapshot)))
-                          reachable (set/difference (deps/forward-closure forward [root])
-                                                    (get-in snapshot [:graph :identity-target-ids] #{}))
-                          rows (into {} (map (juxt :id identity)) (get-in snapshot [:graph :fns]))]
-                      (doseq [id reachable]
-                        (when (and (or (seq (:parent-ids (get rows id)))
-                                       (:return-type-fn-id (get rows id)))
-                                   (not (allow-fn? id)))
-                          (reject! :visibility-denied {:fn-id id})))))))
+  (let [snapshot (ordered-snapshot snapshot)]
+    (checked-source snapshot {:manifest root} policy true
+                    (fn [{:keys [allow-fn?]}]
+                      (let [forward (:forward-deps (snapshot-dependencies (:graph snapshot)))
+                            reachable (set/difference (deps/forward-closure forward [root])
+                                                      (get-in snapshot [:graph :identity-target-ids] #{}))
+                            rows (into {} (map (juxt :id identity)) (get-in snapshot [:graph :fns]))]
+                        (doseq [id reachable]
+                          (when (and (or (seq (:parent-ids (get rows id)))
+                                         (:return-type-fn-id (get rows id)))
+                                     (not (allow-fn? id)))
+                            (reject! :visibility-denied {:fn-id id}))))))))
 
 
 (defn export-snapshot
   "Derive a fresh policy and plan from the same immutable authorized rows."
   [snapshot base-fns entries policy]
-  (checked-source snapshot entries policy false
-                  #(plan/export-plan (:graph snapshot) base-fns entries
-                                     (merge % (:server-plan-options snapshot)))))
+  (let [snapshot (ordered-snapshot snapshot)]
+    (checked-source snapshot entries policy false
+                    #(plan/export-plan (:graph snapshot) base-fns entries
+                                       (merge % (:server-plan-options snapshot))))))

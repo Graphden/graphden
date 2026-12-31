@@ -279,19 +279,52 @@
       (vreset! command (select-keys frozen [:fns :fields :members :bindings])))))
 
 
-(defn- isolated-command-view
+(defn- isolated-owner?
   "A foreign scope can traverse this edge only via a reference to its
    owner or a descendant inheriting the edge. Check both reverse indexes
    on the invariant checker's storage. Otherwise retain branch validation."
+  [storage branch owner]
+  (and (empty? (sp/query-ref-many-owners-batch storage :fn :parent-ids [owner]))
+       (empty? (res/resolve-all-entities storage :input-binding branch {:ref-fn-id owner}))))
+
+
+(defn- isolated-command-view
   [storage branch frozen {:keys [fn-id id] :as candidate}]
   (let [prior (get-in frozen [:bindings id])
         location (juxt :fn-id :scope-path :target-path)]
     (when (and prior (= (location (rows/normalize prior)) (location (rows/normalize candidate)))
                (contains? (:fns frozen) fn-id)
                (not (:public-root prior))
-               (empty? (sp/query-ref-many-owners-batch storage :fn :parent-ids [fn-id]))
-               (empty? (res/resolve-all-entities storage :input-binding branch {:ref-fn-id fn-id})))
+               (isolated-owner? storage branch fn-id))
       frozen)))
+
+
+(defn with-creation-view
+  "Offer a complete locked preimage for one batch of new bindings.
+   Resolve it lazily, after checking ownership, branch and reverse links."
+  [storage branch owner rows collect f]
+  (let [connection (tx/datasource storage)]
+    (if (and (instance? java.sql.Connection connection)
+             (not (java.sql.Connection/.getAutoCommit ^java.sql.Connection connection)))
+      (binding [*edit-view* {:connection connection :branch branch :owner owner
+                             :creates (set (map :id rows)) :collect collect}]
+        (f))
+      (f))))
+
+
+(defn- creation-view
+  [storage branch candidates {:keys [owner creates collect connection]}]
+  (when (and creates (uuid? owner) (= branch (:branch *edit-view*))
+             (identical? connection (tx/datasource storage))
+             (= (count candidates) (count creates))
+             (= creates (set (map :id candidates)))
+             (every? #(and (= owner (:fn-id %)) (uuid? (:id %)) (not (:public-root %))) candidates)
+             (isolated-owner? storage branch owner))
+    (let [frozen (collect)]
+      (when (and (contains? (:fns frozen) owner)
+                 (not-any? #(contains? (:bindings frozen) %) creates)
+                 (not-any? callback-map/packed? (vals (:fns frozen))))
+        (select-keys frozen [:fns :fields :members :bindings])))))
 
 
 (defn- candidate-view
@@ -307,7 +340,8 @@
           (when (nil? (:expression-kind (first candidates)))
             (vreset! snapshot view))
           view))
-      (read-view storage branch-id))))
+      (or (creation-view storage branch-id candidates *edit-view*)
+          (read-view storage branch-id)))))
 
 
 (defn validate-candidates!

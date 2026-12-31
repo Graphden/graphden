@@ -8,11 +8,14 @@
     [graphden.executor.compile.lookups :as lookups]
     [graphden.input.access :as access]
     [graphden.input.authority :as authority]
+    [graphden.input.read-view :as read-view]
     [graphden.input.storage :as inputs]
     [graphden.storage.graph-writer :as writer]
     [graphden.storage.protocol.core :as sp]
     [graphden.storage.tx :as tx]
+    [graphden.tenancy.context :as tenancy]
     [graphden.versioning.storage.core :as vs]
+    [graphden.versioning.storage.input :as invariant]
     [graphden.versioning.storage.merge :as merge-storage]
     [graphden.versioning.storage.uniqueness :as uniqueness]
     [honey.sql :as sql]
@@ -145,8 +148,12 @@
         (inputs/binding-call storage :write owner id
                              #(access/with-binding-write owner id
                                                          (fn [] (checked (sp/create-entity storage :input-binding row))))))
-      (let [created (access/with-binding-creates (vs/current-branch-id storage) rows
-                                                 #(sp/create-entities storage :input-binding rows))]
+      (let [branch (vs/current-branch-id storage)
+            created (invariant/with-creation-view
+                      storage branch owner rows
+                      #(read-view/collect storage owner (tenancy/browser-source-policy storage))
+                      #(access/with-binding-creates branch rows
+                                                    (fn [] (sp/create-entities storage :input-binding rows))))]
         (when-not (= (mapv :id rows) (mapv :id created))
           (command/reject! "The storage refused the view inputs"))))))
 

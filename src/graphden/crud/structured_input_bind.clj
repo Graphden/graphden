@@ -26,6 +26,7 @@
     [graphden.tenancy.context :as tenancy]
     [graphden.util.abort-shield :as shield]
     [graphden.versioning.storage.core :as vs]
+    [graphden.versioning.storage.input :as invariant]
     [graphden.versioning.storage.resolution :as res]))
 
 
@@ -211,7 +212,7 @@
         row (checked-row exec-ctx ctx command (random-uuid))
         proof (input-storage/binding-proof storage :bind row nil)]
     (input-storage/binding-call storage :check fn-id (:id row) proof #(writer/assert-write-authorized! storage :input-binding row nil))
-    {:basis basis :row row :proof proof :owner (get-in ctx [:fns fn-id])}))
+    {:basis basis :row row :proof proof :frozen ctx :owner (get-in ctx [:fns fn-id])}))
 
 
 (defn with-input-write
@@ -257,6 +258,19 @@
   (get (input-storage/binding-versions storage {binding-id owner-id}) binding-id))
 
 
+(defn- create-binding!
+  [storage {:keys [row owner proof frozen]}]
+  (let [owner-id (:id owner)
+        id (:id row)
+        create #(sp/create-entity storage :input-binding row)
+        authorized #(access/with-binding-write owner-id id create)
+        write #(invariant/with-creation-view storage (vs/current-branch-id storage) owner-id [row]
+                                             (constantly frozen) authorized)
+        binding (or (input-storage/binding-call storage :write owner-id id proof write)
+                    (reject! :input/write-refused "The input binding was not written"))]
+    {:binding binding :version (committed-version storage owner-id id) :owner owner}))
+
+
 (defn bind!
   "Revalidate the proposed binding and its preview basis under the writer lock, then
    insert a binding version. The caller supplies the same command as preview."
@@ -265,14 +279,6 @@
     (fn []
       (let [storage (request/require-storage ctx)
             command (normalize-command request)
-            {:keys [binding owner version]} (with-plan ctx storage command true
-                                              (fn [snapshot {:keys [row owner proof]}]
-                                                (let [binding (or (input-storage/binding-call
-                                                                    snapshot :write (:id owner) (:id row) proof
-                                                                    #(access/with-binding-write (:id owner) (:id row) (fn [] (sp/create-entity snapshot :input-binding row))))
-                                                                  (reject! :input/write-refused "The input binding was not written"))]
-                                                  {:binding binding
-                                                   :version (committed-version snapshot (:id owner) (:id row))
-                                                   :owner owner})))
+            {:keys [binding owner version]} (with-plan ctx storage command true create-binding!)
             result {:ok true :committed true :fn-id (:id owner) :binding-id (:id binding) :version-id version}]
         (publish! ctx storage owner result)))))

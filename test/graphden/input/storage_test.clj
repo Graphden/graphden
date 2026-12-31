@@ -788,6 +788,32 @@
         (is (= 2 @reads))))))
 
 
+(deftest new-bindings-check-an-isolated-batch-without-reading-the-whole-branch
+  (with-storage [base (base-storage)]
+    (let [v (vs/wrap-with-versioning base)
+          {:keys [owner user name email input] :as seed} (seed! v)
+          branch (vs/current-branch-id v)
+          reads (atom 0)
+          read! input-storage/read-view
+          check! (fn [candidates]
+                   (with-redefs [input-storage/read-view (fn [storage b] (swap! reads inc) (read! storage b))]
+                     (input-edit/with-binding-transaction!
+                       v
+                       (fn [storage]
+                         (input-storage/with-creation-view
+                           storage branch owner candidates
+                           #(input-view/collect storage owner (tenancy/browser-source-policy storage))
+                           #(input-storage/check-collisions! (vs/unwrap storage) branch :input-binding candidates))))))
+          first-row (literal seed [user name] "name")
+          second-row (literal seed [user email] "email")]
+      (is (nil? (check! [first-row second-row])))
+      (is (thrown? clojure.lang.ExceptionInfo (check! [first-row (literal seed [user] {})])))
+      (is (zero? @reads))
+      (sp/create-entity v :fn {:name "inheriting" :parent-ids [owner] :input-type-fn-id input})
+      (is (nil? (check! [first-row second-row])))
+      (is (= 1 @reads)))))
+
+
 (deftest locked-command-reuses-only-an-isolated-owners-complete-closure
   (with-storage [base (base-storage)]
     (let [v (vs/wrap-with-versioning base)

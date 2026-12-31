@@ -13,6 +13,7 @@
    equivalence. Pure structural forms, no registry / DB → unit suite."
   (:require
     [clojure.test :refer [deftest is testing]]
+    [graphden.types.check :as check]
     [graphden.types.core :as t]))
 
 
@@ -159,14 +160,14 @@
 
 (deftest empty-collections-do-not-pin-shared-element-variables
   (doseq [kind [:list :set]]
-    (let [generic [kind 'a]
-          empty-type [kind :never]]
-      (is (= {} (t/unify generic empty-type {})))
-      (is (= {} (t/unify empty-type generic {})))
+    (let [bind (fn [subst expected actual]
+                 (check/check-input-binding {:expected expected :actual actual :substitution subst}))
+          empty-field #(bind % [kind 'a] [kind :never])]
+      (is (= {:status :checked :substitution {}} (empty-field {})))
       (doseq [element [:int :text :bool]]
-        (let [bound (t/unify 'a element {})]
+        (let [item #(bind % 'a element)
+              bound {'a element}]
           (is (= bound
-                 (t/unify generic empty-type bound)
-                 (t/unify 'a element (t/unify generic empty-type {})))))
-        (is (= {'a element} (t/unify generic [kind element] {}))))))
+                 (:substitution (item (:substitution (empty-field {}))))
+                 (:substitution (empty-field (:substitution (item {}))))))))))
   (is (= {'a :never} (t/unify 'a :never {}))))

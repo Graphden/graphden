@@ -673,6 +673,11 @@
   [{:keys [address expected actual expression substitution outer-parameter-binder]}]
   (cond
     (nil? actual) {:status :deferred :reason :missing-actual-type :substitution substitution}
+    ;; An empty collection satisfies any element contract of the same
+    ;; kind. It supplies no witness for a variable shared by other fields.
+    (and (types/element-collection? actual) (= :never (second actual))
+         (types/element-collection? expected) (= (first actual) (first expected)))
+    {:status :checked :substitution (or substitution {})}
     (or (and (= :projection (:kind expression)) (validator/record-union-arm? expected actual))
         (and (= :projected-reference (:kind expression)) (validator/projected-record-read? expected actual)))
     {:status :deferred :reason :runtime-type-obligation :substitution (or substitution {})}

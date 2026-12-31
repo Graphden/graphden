@@ -1589,6 +1589,13 @@ body.gd-tenancy .branch-adv { display: block; margin-top: 4px; }
   opacity: 0;
   color: var(--muted-fg);
 }
+/* The inspector heading has no hoverable diff row. Keep its action
+   discoverable with a pointer, touch or keyboard before the first reply. */
+.gd-diff-insp-head .branch-diff-comment-btn {
+  opacity: 1;
+  min-width: 24px;
+  min-height: 24px;
+}
 .branch-diff-row:hover .branch-diff-comment-btn,
 .branch-diff-entry:hover .branch-diff-comment-btn,
 .branch-diff-comment-btn:focus-visible,

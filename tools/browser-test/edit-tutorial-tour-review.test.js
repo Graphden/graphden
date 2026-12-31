@@ -23,6 +23,21 @@ const {
   compareBranchViaChip, exitBranchCompare, cleanupRecordedTutorialBranches,
 } = require('./tutorial-tour-helpers');
 
+async function clickInspectorComment(page) {
+  const selector = '#gd-diff-insp .gd-diff-insp-head .branch-diff-comment-btn';
+  await page.waitForFunction(target => {
+    const button = document.querySelector(target);
+    const spot = document.querySelector('#gd-tour-spot.gd-tour-visible');
+    if (!button?.checkVisibility({opacityProperty: true, visibilityProperty: true}) || !spot) return false;
+    const rect = button.getBoundingClientRect();
+    const ring = spot.getBoundingClientRect();
+    return rect.width >= 24 && rect.height >= 24 && rect.left >= ring.left && rect.right <= ring.right
+      && rect.top >= ring.top && rect.bottom <= ring.bottom
+      && button.contains(document.elementFromPoint(rect.x + rect.width / 2, rect.y + rect.height / 2));
+  }, selector);
+  await page.click(selector);
+}
+
 (async () => {
   const {browser, page} = await newContext(chromium, {boot: false});
   page.on('dialog', (d) => { d.accept().catch(() => {}); });
@@ -134,7 +149,7 @@ const {
     }
     await compareBranchViaChip(page, 'tutorial-feature');
     await waitTourTitle(page, 'Comment on this function', 150000);
-    await page.click('#gd-diff-insp .gd-diff-insp-head .branch-diff-comment-btn');
+    await clickInspectorComment(page);
     if (holdInitialComments) console.log('[composer trace] opened', await page.locator('#gd-diff-insp textarea').count(), 'reads', commentReads);
     const thread = '#gd-diff-insp .branch-diff-anchor-thread';
     await page.fill(thread + ' .branch-comment-input', 'Please keep this value explicit.');
@@ -170,7 +185,7 @@ const {
     await waitTourTitle(page, 'Reopen the same thread', 150000);
     // Posting reloads the thread without its composer; reopen it through
     // the same function's ordinary comment action before answering.
-    await page.click('#gd-diff-insp .gd-diff-insp-head .branch-diff-comment-btn');
+    await clickInspectorComment(page);
     await waitTourTitle(page, 'Answer in the same thread', 150000);
     await page.fill(thread + ' .branch-comment-input', 'It stays at 2 in this proposal.');
     // The composer appears after the title; let the real ring be recorded

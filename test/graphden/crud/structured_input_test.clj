@@ -520,3 +520,15 @@
       (doseq [patch [{:fn-id (random-uuid)} {:resolver-fn-id (random-uuid)}
                      {:scope-path [(random-uuid)]} {:required true} {:value-present false}]]
         (is (empty? (actions resolved (merge row patch))))))))
+
+
+(deftest absent-subtree-never-reads-all-usage-edges
+  (let [env {:base {:fns [{:id (random-uuid)}]}
+             :usage (delay (throw (ex-info "Unexpected full usage read" {})))
+             :rev-index (delay (throw (ex-info "Unexpected reverse index" {})))
+             :namespaces (delay (throw (ex-info "Unexpected namespace lookup" {})))}]
+    (with-redefs-fn {#'entities/env (constantly env)}
+      (fn []
+        (doseq [id [nil (random-uuid)]]
+          (is (= {:fns [] :slots [] :fn-slots [] :namespaces []}
+                 (entities/graph-subtree {} id))))))))

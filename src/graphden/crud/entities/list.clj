@@ -463,7 +463,7 @@
   [ctx storage]
   (let [base (types-api/cached-or-load-graph ctx)
         usage (delay (types-api/usage-graph ctx apply-view-impl-filter (tctx/apply-graph-read-filter base)))
-        fn-slots-by-fn (group-by :fn-id (:fn-slots base))
+        owners-with-slots (delay (into #{} (map :fn-id) (:fn-slots base)))
         rich-snapshot (delay (registry/rich-types-snapshot))
         ;; Per-fn diagnostic counts for the CURRENT branch (error-
         ;; tolerance Phase 3) — a cheap in-memory map lookup. Stamped on
@@ -478,7 +478,7 @@
                     (cond-> (assoc f :role
                                    (types-api/compute-fn-role
                                      f
-                                     (boolean (seq (get fn-slots-by-fn (:id f))))
+                                     (contains? @owners-with-slots (:id f))
                                      @rich-snapshot))
                       ;; Package-synced fns are API-read-only (package-guard
                       ;; answers 403 on binding writes + deletes). The flag
@@ -796,7 +796,9 @@
         {:keys [graph labels]} (with-visible-links (:base e) root-id links)
         ;; Traversal uses only authorized identities. Never send the backing
         ;; expressions, resolver arguments or hidden implementation rows.
-        subtree (dissoc (subtree-projection ctx e graph root-id owners) :input-bindings)]
+        subtree (if (or root (coll? root-id))
+                  (dissoc (subtree-projection ctx e graph root-id owners) :input-bindings)
+                  {:fns [] :slots [] :fn-slots [] :namespaces []})]
     (if (and input (some #(and (= root-id (:id %)) (:input-type-fn-id %)) (:fns subtree)))
       (let [view (cond-> input
                    (and (= :unavailable (:status input)) (seq labels)) (assoc :direct-inputs labels))]

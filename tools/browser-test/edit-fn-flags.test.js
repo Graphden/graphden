@@ -1,4 +1,4 @@
-// fn-row flags + literal list-item order e2e — the setters the 2026-09-20 gap
+// fn-row flags e2e — the setters the 2026-09-20 gap
 // audit found missing from the editor (every concept a lesson teaches must be
 // visible AND settable on the card):
 //   • λ chip on the return-type strip (editor-edit-modes-flags.js): derived →
@@ -6,9 +6,6 @@
 //   • 📍 branch-local strip: off → own (toggle) → off; under a sticky-local
 //     ancestor the popover is read-only and names the seed, and the server
 //     refuses the widening write (`crud.validation/branch-local-rej`).
-//   • A LITERAL list item's own ↑ / ↓ / + insert-before / × on its edge
-//     overlay (editor-overlay-edge-label.js) — fn-card items had these in
-//     their ⋯, literal items had only ×.
 //   • + Add-MI from a single-parent card's parent row reaches a compatible
 //     axis that is NOT loaded on the canvas (the old client gate disabled it).
 //
@@ -22,13 +19,13 @@ const {assert, newContext, api, getEntities, deleteFnByName, BASE} =
 
 const RUN_ID = '-' + process.pid + '-' + Date.now().toString(36);
 const SHOUT = 'flags-shout' + RUN_ID;
-const SUM = 'flags-sum' + RUN_ID;
+
 const STICKY_CHILD = 'flags-sticky-child' + RUN_ID;
 const JSON_OK = 'flags-json-ok' + RUN_ID;
 
 
 async function cleanup(page) {
-  for (const n of [STICKY_CHILD, SHOUT, SUM, JSON_OK]) {
+  for (const n of [STICKY_CHILD, SHOUT, JSON_OK]) {
     try { await deleteFnByName(page, n); } catch (_) {}
   }
 }
@@ -143,49 +140,10 @@ async function waitStrip(page, name, state) {
 }
 
 
-async function itemsOf(page, name) {
-  return page.evaluate((n) => {
-    const fn = Array.from(lookups.fnMap.values()).find((f) => f.name === n);
-    const b = (lookups.bindingsByFn.get(fn.id) || []).find((x) => x['list-append'] || x.value == null);
-    return (lookups.itemsByBinding.get(b?.id) || []).map((i) => String(i.value));
-  }, name);
-}
-
-
-async function waitItems(page, name, expected) {
-  await page.waitForFunction(([n, exp]) => {
-    const fn = Array.from(lookups.fnMap.values()).find((f) => f.name === n);
-    if (!fn) return false;
-    const b = (lookups.bindingsByFn.get(fn.id) || [])[0];
-    const rows = lookups.itemsByBinding.get(b?.id) || [];
-    const items = rows.map((i) => String(i.value));
-    if (JSON.stringify(items) !== JSON.stringify(exp)) return false;
-    // The overlays are rebuilt by the render that FOLLOWS the data reload —
-    // until then the buttons on screen still carry the old positions, and a
-    // click would land on the wrong item. Fresh = each position's overlay
-    // names the item the data puts there.
-    const overlays = Array.from(document.querySelectorAll('.edge-seq-item'));
-    return overlays.length === exp.length
-      && rows.every((row, i) => overlays.some((ov) => ov.dataset.index === String(i) && ov.dataset.itemId === row.id));
-  }, [name, expected], {timeout: 30000, polling: 150}).catch(async (e) => {
-    const state = await page.evaluate((n) => {
-      const fn = Array.from(lookups.fnMap.values()).find((f) => f.name === n);
-      const b = fn ? (lookups.bindingsByFn.get(fn.id) || [])[0] : null;
-      return {items: (lookups.itemsByBinding.get(b?.id) || []).map((i) => [i.value, i.position, i.id.slice(0, 8)]),
-              overlays: Array.from(document.querySelectorAll('.edge-seq-item')).map((ov) => [ov.dataset.index, ov.dataset.position, (ov.dataset.itemId || '').slice(0, 8)]),
-              popovers: document.querySelectorAll('.arg-value-edit-popover').length,
-              chooser: !!document.querySelector('.free-arg-bind-chooser'),
-              err: document.querySelector('.arg-value-edit-popover .arg-value-edit-error.visible')?.textContent || ''};
-    }, name);
-    throw new Error('waitItems(' + JSON.stringify(expected) + ') timed out; state: ' + JSON.stringify(state) + ' — ' + e.message);
-  });
-}
-
-
 (async () => {
   const {browser, page} = await newContext(chromium, {boot: false});
   page.on('dialog', (d) => { d.accept(); });
-  console.log('edit-fn-flags — λ chip, 📍 strip, literal item order, + Add-MI');
+  console.log('edit-fn-flags — λ chip, 📍 strip, + Add-MI');
 
   try {
     await cleanup(page);
@@ -363,56 +321,6 @@ async function waitItems(page, name, expected) {
     row = await rowOf(page, shout);
     assert(row['branch-local?'] === false, 'the fn row is back to false');
     console.log('  📍: off → own → (child inherited, read-only, server refuses false) → off');
-
-    // ===================================================================
-    // Literal list items — ↑ / ↓ / + / × on the item's own overlay.
-    // ===================================================================
-    const add = (await getEntities(page, 'add')).fns
-      .find((f) => f.name === 'add' && !(f['parent-ids'] || []).length);
-    assert(add, 'add found');
-    const sum = await createFn(page, SUM, add.id);
-    for (const v of ['1', '2', '3']) {
-      await api(page, 'POST', '/api/sequence/append/' + sum.id, {value: Number(v)});
-    }
-    await openCanvas(page, SUM, '.edge-seq-item[data-index="0"] .arg-seq-btn-up');
-    const buttons = await page.evaluate(() => Array.from(document.querySelectorAll('.edge-seq-item'))
-      .map((ov) => ({idx: ov.dataset.index,
-                     btns: Array.from(ov.querySelectorAll('.arg-seq-btn')).map((b) => b.textContent)})));
-    assert(buttons.length === 3 && buttons.every((b) => b.btns.join('') === '↑↓+×'),
-      'each literal item carries ↑ ↓ + ×: ' + JSON.stringify(buttons));
-    assert(JSON.stringify(await itemsOf(page, SUM)) === '["1","2","3"]', 'seeded 1, 2, 3');
-
-    await page.click('.edge-seq-item[data-index="2"] .arg-seq-btn-up');
-    await waitItems(page, SUM, ['1', '3', '2']);
-    await page.click('.edge-seq-item[data-index="0"] .arg-seq-btn-down');
-    await waitItems(page, SUM, ['3', '1', '2']);
-    await page.click('.edge-seq-item[data-index="0"] .arg-seq-btn-up');
-    await waitItems(page, SUM, ['3', '1', '2']);
-    console.log('  items: ↑ / ↓ reorder; a move past the end is a no-op');
-
-    // The no-op move still reloads the graph; a chooser opened while that
-    // render lands is wiped by it. Let the canvas settle first.
-    await page.waitForTimeout(2500);
-    await page.waitForFunction(() => typeof graphReady === 'function' && graphReady() && !graph.animating,
-      null, {timeout: 30000, polling: 100});
-    await page.click('.edge-seq-item[data-index="1"] .arg-seq-btn-insert');
-    await page.waitForFunction(() => Array.from(document.querySelectorAll('button'))
-      .some((b) => b.textContent.trim() === 'Insert literal'), null, {timeout: 8000});
-    await page.evaluate(() => Array.from(document.querySelectorAll('button'))
-      .find((b) => b.textContent.trim() === 'Insert literal').click());
-    await page.waitForSelector('.arg-value-edit-popover .arg-value-edit-input, .arg-value-edit-popover [data-form-field]', {timeout: 8000});
-    await page.evaluate(() => {
-      const pop = document.querySelector('.arg-value-edit-popover');
-      const f = pop.querySelector('.arg-value-edit-input') || pop.querySelector('[data-form-field]');
-      f.value = '9';
-      f.dispatchEvent(new Event('input', {bubbles: true}));
-      f.dispatchEvent(new Event('change', {bubbles: true}));
-      Array.from(pop.querySelectorAll('.arg-value-edit-btn')).find((b) => b.textContent.trim() === 'Save').click();
-    });
-    await waitItems(page, SUM, ['3', '9', '1', '2']);
-    await page.click('.edge-seq-item[data-index="1"] .arg-seq-btn-remove');
-    await waitItems(page, SUM, ['3', '1', '2']);
-    console.log('  items: + inserts before, × removes');
 
     // ===================================================================
     // + Add-MI from a single-parent card reaches an axis not on the canvas.

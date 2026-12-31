@@ -519,11 +519,7 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
       }
       if (typeof openFnPicker === 'function') {
         const addButton = (caption, select) => {
-          const button = document.createElement('button');
-          button.type = 'button';
-          button.className = 'arg-value-edit-btn arg-value-edit-btn-secondary';
-          button.textContent = caption;
-          button.addEventListener('click', select);
+          const button = structuredSecondaryButton(caption, select);
           if (listTools) {
             const sync = () => { button.disabled = !!listTools.item.value; };
             listTools.item.addEventListener('input', sync);
@@ -707,6 +703,15 @@ function structuredScalarControl(host, input, modes, caption, allowMissing = fal
   };
 }
 
+function structuredSecondaryButton(caption, select) {
+  const button = document.createElement('button');
+  button.type = 'button';
+  button.className = 'arg-value-edit-btn arg-value-edit-btn-secondary';
+  button.textContent = caption;
+  button.addEventListener('click', select);
+  return button;
+}
+
 // Edit one list draft locally. The normal preview and version check still
 // apply to the entire binding, so concurrent edits cannot be overwritten.
 function structuredListControls(host, control, format, element, label) {
@@ -723,7 +728,7 @@ function structuredListControls(host, control, format, element, label) {
   position.type = 'number';
   position.min = '1';
   position.className = 'arg-value-edit-input';
-  position.setAttribute('aria-label', 'Item number to remove');
+  position.setAttribute('aria-label', 'Item number (starting at 1)');
   position.placeholder = 'Item number';
   const feedback = document.createElement('span');
   feedback.setAttribute('role', 'status');
@@ -732,53 +737,58 @@ function structuredListControls(host, control, format, element, label) {
     const result = readStructuredValue(control, 'json');
     return result.error || Array.isArray(result.value) ? result : {error: 'Enter a JSON array first.'};
   };
-  function change(append) {
+  function change(op) {
     if (box.disabled || box.hidden || control.readOnly) return;
     const {value, error} = read();
     if (error) { feedback.textContent = error; return; }
-    if (append) {
+    const index = op === 'add' ? value.length : Number(position.value) - 1;
+    if (op !== 'add' && (!Number.isInteger(index) || index < 0 || index >= value.length)) {
+      feedback.textContent = value.length ? 'Choose item 1 to ' + value.length + '.' : 'The list is empty.';
+      position.focus();
+      return;
+    }
+    const adding = op === 'add' || op === 'insert';
+    if (adding) {
       const next = readStructuredValue(item, text ? 'text' : 'json');
       if (next.error) { feedback.textContent = next.error; item.focus(); return; }
-      value.push(next.value);
+      value.splice(index, 0, next.value);
       item.value = '';
       item.dispatchEvent(new Event('input', {bubbles: true}));
-    } else {
-      const index = Number(position.value) - 1;
-      if (!Number.isInteger(index) || index < 0 || index >= value.length) {
-        feedback.textContent = value.length ? 'Choose item 1 to ' + value.length + '.' : 'The list is empty.';
-        position.focus();
-        return;
-      }
+    } else if (op === 'remove') {
       value.splice(index, 1);
       position.value = '';
+    } else {
+      const to = index + (op === 'up' ? -1 : 1);
+      if (to < 0 || to >= value.length) {
+        feedback.textContent = 'Already at the ' + (to < 0 ? 'start.' : 'end.');
+        return;
+      }
+      [value[index], value[to]] = [value[to], value[index]];
+      position.value = String(to + 1);
     }
     fillStructuredText(control, JSON.stringify(value, null, 2));
     control.dispatchEvent(new Event('input', {bubbles: true}));
-    feedback.textContent = (append ? 'Added. ' : 'Removed. ') + value.length
-      + (value.length === 1 ? ' item' : ' items') + ' in the draft.';
-    (append ? item : position).focus();
+    feedback.textContent = value.length + (value.length === 1 ? ' item' : ' items') + ' in the draft.';
+    if (adding) item.focus();
+    else if (op === 'remove') position.focus();
   }
-  function button(caption, input, append) {
-    const action = document.createElement('button');
-    action.type = 'button';
-    action.className = 'arg-value-edit-btn arg-value-edit-btn-secondary';
-    action.textContent = caption;
-    action.addEventListener('click', () => change(append));
-    input.addEventListener('keydown', e => {
-      if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); change(append); }
-    });
-    box.appendChild(input);
-    box.appendChild(action);
+  function button(caption, op) {
+    box.appendChild(structuredSecondaryButton(caption, () => change(op)));
   }
+  item.addEventListener('keydown', e => {
+    if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); change('add'); }
+  });
   box.appendChild(legend);
-  button('Add item', item, true);
-  button('Remove item', position, false);
+  box.appendChild(item);
+  button('Add item', 'add');
+  box.appendChild(position);
+  button('Insert before', 'insert');
+  button('Move up', 'up');
+  button('Move down', 'down');
+  button('Remove item', 'remove');
   box.appendChild(feedback);
   host.appendChild(box);
-  const refresh = () => {
-    box.hidden = format.value === 'tagged';
-    feedback.textContent = '';
-  };
+  const refresh = () => { box.hidden = format.value === 'tagged'; feedback.textContent = ''; };
   item.addEventListener('input', () => { format.disabled = !!item.value; });
   format.addEventListener('change', refresh);
   control.addEventListener('input', refresh);

@@ -972,8 +972,7 @@ async function editBoundValue(page, text) {
   await saveInlinePopover(page, {
     name: 'edit-bound-value', timeoutMs: 30000,
     prepare: () => fillInlineField(page, text),
-    request: {method: ['POST', 'PUT'],
-      path: /^\/api\/(?:entities\/binding(?:\/[^/]+)?|sequence\/item\/[^/]+)$/}
+    request: {method: 'POST', path: '/api/structured-input/apply'}
   });
 }
 
@@ -1464,8 +1463,7 @@ async function extendInPlace(page, cardName, childName) {
     prepare: () => fillInlineField(page, childName, {selector: '.arg-value-edit-input'}),
     requests: [
       {name: 'create-child', method: 'POST', path: '/api/entities/fn'},
-      {name: 'rebind-use-site', method: ['POST', 'PUT'],
-        path: /^\/api\/(?:entities\/binding(?:\/[^/]+)?|sequence\/item\/[^/]+)$/}
+      {name: 'rebind-use-site', method: 'POST', path: '/api/structured-input/apply'}
     ]
   });
   await page.waitForSelector('.node-overlay[data-fn-name="' + childName + '"]', {timeout: 60000});

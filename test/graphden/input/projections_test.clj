@@ -9,6 +9,19 @@
     [graphden.test-infra.lookup :as lookup-fixture]))
 
 
+(deftest address-sort-retains-ties-and-computes-each-key-once
+  (let [owner (random-uuid)
+        path (vec (repeatedly 64 random-uuid))
+        address [[owner path] [(random-uuid)]]
+        records (mapv (fn [id] {:id id :address address :kind (mod id 3)}) (range 80))
+        key-fn (juxt (comp context/address-sort-key :address) :kind)
+        calls (atom 0)]
+    (is (= (sort-by key-fn records)
+           (context/sort-addressed #(do (swap! calls inc) (key-fn %)) records)))
+    (is (= (count records) @calls))
+    (is (= [] (context/sort-addressed key-fn nil)))))
+
+
 (defn- fixture
   []
   (let [[owner root source target] (repeatedly 4 random-uuid)
@@ -291,7 +304,7 @@
         contract {:type {:group (:type field) :other :int}
                   :fields [field {:id sibling :type :int :required false}]}
         demand (fn [& paths]
-                 (#'projections/demanded-contract {} contract (map #(vector nil %) paths)))
+                 (#'projections/demanded-contract {} contract (for [path paths] [nil path])))
         expected (-> contract
                      (assoc-in [:fields 0 :required] true)
                      (assoc-in [:fields 0 :fields 1 :required] true))]

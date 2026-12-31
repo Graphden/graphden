@@ -405,7 +405,7 @@
                            (:list-operand-read-types graph))
         obligations (->> (concat (:diagnostics graph) operand-reads) (filter runtime?) (map #(obligation graph %))
                          (reduce (partial retain-obligation graph) {}) vals
-                         (sort-by (juxt (comp context/address-sort-key :address) :kind :trigger)) vec)
+                         (context/sort-addressed (juxt (comp context/address-sort-key :address) :kind :trigger)))
         diagnostics (filterv (complement runtime?) (:diagnostics graph))
         by-scope (group-by (comp second :scope) obligations)]
     (-> graph

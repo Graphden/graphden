@@ -335,7 +335,7 @@
                                                    (or (empty? (second address)) (:required target)))}
                             sibling? (assoc :sibling-default default)
                             alias? (assoc :nil-when-absent? true))))
-                      (sort-by (comp context/address-sort-key key) projections))
+                      (context/sort-addressed (comp context/address-sort-key key) projections))
          routes (mapv (fn [{:keys [from source actual-type] :as route}]
                         (let [[edge & others] (get by-writer source)]
                           (if (seq others) route (merge route (identity-presence graph edge from actual-type))))) routes)

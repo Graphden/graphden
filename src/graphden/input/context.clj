@@ -19,6 +19,15 @@
   [(str (first scope)) (mapv str (second scope)) (mapv str path)])
 
 
+(defn sort-addressed
+  "Order by the full address key, including any tie breakers. Materialize
+   the nested UUID strings once per entry instead of once per comparison."
+  [key-fn entries]
+  (if (next entries)
+    (->> entries (map (juxt key-fn identity)) (sort-by first) (mapv second))
+    (vec entries)))
+
+
 (defn build-context
   "Accept branch-resolved maps (:fns/:fields/:members/:bindings), ID-keyed
    :type-bodies/:signatures and an already namespace-resolved :aliases map.

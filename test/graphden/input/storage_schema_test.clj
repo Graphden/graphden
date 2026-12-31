@@ -128,6 +128,25 @@
     (is (= safe (input-storage/validate-view! safe)))))
 
 
+(deftest stored-scope-edges-are-normalized-once-within-a-postimage
+  (let [[owner target descriptor use-id value-id] (repeatedly 5 random-uuid)
+        view {:fns {owner {:id owner :input-type-fn-id descriptor}
+                    target {:id target :input-type-fn-id descriptor}
+                    descriptor {:id descriptor}}
+              :members {} :fields {}
+              :bindings {use-id {:id use-id :fn-id owner :scope-path [] :target-path []
+                                 :expression-kind "ref" :ref-fn-id target}
+                         value-id {:id value-id :fn-id owner :scope-path [(str use-id)] :target-path []
+                                   :expression-kind "value" :value-present true :value {}}}}
+        calls (atom [])
+        normalize rows/normalize]
+    (with-redefs [rows/normalize (fn [row] (swap! calls conj (:id row)) (normalize row))]
+      (is (= view (input-storage/validate-view! view)))
+      (is (= {use-id 1 value-id 1} (frequencies @calls))))
+    (is (thrown? clojure.lang.ExceptionInfo
+          (input-storage/validate-view! (assoc-in view [:bindings use-id :fn-id] target))))))
+
+
 (deftest nested-scope-edges-belong-to-their-relative-owner
   (let [[root middle base sibling shared target descriptor enter step overlay alternate] (repeatedly 11 random-uuid)
         edge (fn [id owner scope to]

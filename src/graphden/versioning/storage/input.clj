@@ -52,7 +52,7 @@
 (defn- validation-context
   "Share structural work only within one immutable postimage. Authorization
    still checks each row and each contributing declaration independently."
-  [{:keys [fns bindings members] :as view}]
+  [{:keys [fns members] :as view} edge]
   (let [order (memoize #(inheritance/declaration-order view %))
         fields (fn [owner]
                  (let [types (keep (comp :input-type-fn-id fns) (order owner))
@@ -63,25 +63,29 @@
            ::ancestors (memoize #(ancestor-ids fns %))
            ::order order
            ::declared-fields (memoize fields)
-           ::edge (memoize #(some-> (get bindings %) rows/normalize)))))
+           ::edge edge)))
 
 
 (defn- scoped-owner
   [view row scope]
-  (loop [depth 0 owners [(:fn-id row)]]
-    (if (= depth (count scope))
-      (peek owners)
-      (let [edge ((::edge view) (scope depth))
-            relative (:scope-path edge)
-            ;; An overlay is authored relative to one enclosing use. Its path
-            ;; length identifies exactly which visited owner could declare it.
-            anchor (- depth (count relative))]
-        (when-not (and (= "ref" (:expression-kind edge))
-                       (<= 0 anchor)
-                       (= relative (subvec scope anchor depth))
-                       (contains? ((::ancestors view) (owners anchor)) (:fn-id edge)))
-          (reject! :invalid-scope))
-        (recur (inc depth) (conj owners (:ref-fn-id edge)))))))
+  (if (empty? scope)
+    (:fn-id row)
+    (loop [depth 0 owners [(:fn-id row)]]
+      (if (= depth (count scope))
+        (peek owners)
+        (let [edge ((::edge view) (scope depth))
+              relative (:scope-path edge)
+              declared-by (:fn-id edge)
+              ;; An overlay is authored relative to one enclosing use. Its path
+              ;; length identifies exactly which visited owner could declare it.
+              anchor (- depth (count relative))]
+          (when-not (and (= "ref" (:expression-kind edge))
+                         (<= 0 anchor)
+                         (= relative (subvec scope anchor depth))
+                         (or (= (owners anchor) declared-by)
+                             (contains? ((::ancestors view) (owners anchor)) declared-by)))
+            (reject! :invalid-scope))
+          (recur (inc depth) (conj owners (:ref-fn-id edge))))))))
 
 
 (defn- valid-reference?
@@ -135,8 +139,7 @@
 
 (defn- check-row!
   [view row]
-  (let [row (rows/normalize row)
-        owner (get-in view [:fns (:fn-id row)])]
+  (let [owner (get-in view [:fns (:fn-id row)])]
     (when (and (:public-root row) (empty? (:scope-path row)))
       (reject! :invalid-public-root))
     (when-not (and owner (= (:org-id owner) (:org-id row)))
@@ -155,7 +158,8 @@
 
 (defn validate-row!
   [view row]
-  (check-row! (validation-context view) row))
+  (let [edge (memoize #(some-> (get-in view [:bindings %]) rows/normalize))]
+    (check-row! (validation-context view edge) (rows/normalize row))))
 
 
 (defn- name-address
@@ -196,8 +200,10 @@
    remaining-input calculation. Public v2 writers stay disabled until that
    closure checker exists. No ref evaluation occurs here."
   [{:keys [fns bindings] :as snapshot}]
-  (let [view (validation-context snapshot)
-        normalized (mapv #(check-row! view %) (vals bindings))
+  (let [edges (update-vals bindings rows/normalize)
+        view (validation-context snapshot edges)
+        normalized (vals edges)
+        _ (run! #(check-row! view %) normalized)
         by-owner (group-by :fn-id normalized)
         name-rows (group-by :fn-id (filter :public-name normalized))]
     (doseq [[_ names] (group-by (juxt :fn-id :scope-path :target-path) (mapcat val name-rows))]

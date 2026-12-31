@@ -775,15 +775,15 @@
   (let [walk (fn [usage]
                (let [links (some-> (::types-api/input-links usage) deref)]
                  (visible-subtree (cond-> graph (seq links) (update :input-bindings into links)) root-id)))
-        visible (delay (tctx/apply-graph-read-filter (:base e)))
+        usage @(:usage e)
         sub (when owners
-              (walk (types-api/usage-graph ctx apply-view-impl-filter @visible {:closure owners})))
+              (walk (types-api/scope-input-links ctx usage {:closure owners})))
         ids (mapv :id (:fns sub))]
     (if (and (seq ids) (<= (count ids) *default-search-limit*)
              (every? #(or (nil? (:input-type-fn-id %)) (owners (:id %))) (:fns sub)))
       (list-scope-subtree e sub (reverse-ref-index
-                                  (types-api/usage-graph ctx apply-view-impl-filter @visible {:count-targets ids})))
-      (list-scope-subtree e (walk @(:usage e)) @(:rev-index e)))))
+                                  (types-api/scope-input-links ctx usage {:count-targets ids})))
+      (list-scope-subtree e (walk usage) @(:rev-index e)))))
 
 
 (defn graph-subtree

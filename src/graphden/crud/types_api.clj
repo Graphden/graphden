@@ -701,6 +701,22 @@
      :origin origin}))
 
 
+(defn scope-input-links
+  "Restrict the lazy links of a request-local usage graph without repeating
+   its visibility probes. A scope can only narrow the authorized owners."
+  [ctx graph {:keys [count-targets closure]}]
+  (if-let [owners (::input-owners graph)]
+    (assoc graph ::input-links
+           (delay
+             (let [storage (request/require-storage ctx)]
+               (input-view/reference-bindings storage
+                                              (cond
+                                                closure (into #{} (filter owners) closure)
+                                                count-targets (input-view/incoming-owners storage owners count-targets)
+                                                :else owners)))))
+    graph))
+
+
 (defn usage-graph
   "Probe input visibility before reading any stored references. Only
    read structured links for owners whose implementation survived. Neither
@@ -708,22 +724,15 @@
    only force this request-local projection for uses and unused queries."
   ([ctx conceal snapshot]
    (usage-graph ctx conceal snapshot nil))
-  ([ctx conceal snapshot {:keys [count-targets closure]}]
+  ([ctx conceal snapshot scope]
    (let [probes (for [{:keys [id input-type-fn-id]} (:fns snapshot)
                       :when input-type-fn-id]
                   {:fn-id id ::probe true})
          graph (conceal (cond-> snapshot (seq probes) (update :input-bindings into probes)))]
      (if (seq probes)
-       (let [owners (into #{} (comp (filter ::probe) (map :fn-id)) (:input-bindings graph))
-             links (delay
-                     (let [storage (request/require-storage ctx)]
-                       (input-view/reference-bindings storage
-                                                      (cond
-                                                        closure (into #{} (filter owners) closure)
-                                                        count-targets (input-view/incoming-owners storage owners count-targets)
-                                                        :else owners))))]
-         (assoc graph :input-bindings (filterv (complement ::probe) (:input-bindings graph))
-                ::input-links links ::input-owners owners))
+       (let [owners (into #{} (comp (filter ::probe) (map :fn-id)) (:input-bindings graph))]
+         (scope-input-links ctx (assoc graph :input-bindings (filterv (complement ::probe) (:input-bindings graph))
+                                       ::input-owners owners) scope))
        graph))))
 
 

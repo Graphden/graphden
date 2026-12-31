@@ -135,7 +135,12 @@
         snapshot {:fns (into [{:id target} {:id other}]
                              (map #(hash-map :id % :input-type-fn-id contract))
                              [visible hidden resolver unrelated])}
-        graph (types/usage-graph {:storage storage} #(listing/strip-impl-of % #{hidden}) snapshot {:count-targets targets})]
+        probes (atom 0)
+        ctx {:storage storage}
+        usage (types/usage-graph ctx (fn [graph] (swap! probes inc) (listing/strip-impl-of graph #{hidden})) snapshot)
+        graph (types/scope-input-links ctx usage {:count-targets targets})]
+    (is (= 2 (count @(::types/input-links (types/scope-input-links ctx usage {:closure #{visible resolver hidden}})))))
+    (is (= 1 @probes))
     (is (empty? @reads))
     (is (= #{[visible target] [resolver other]}
            (into #{} (comp (filter #(#{:ref-of :resolver-of} (:kind %)))

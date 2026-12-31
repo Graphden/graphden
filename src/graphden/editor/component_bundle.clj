@@ -68,12 +68,12 @@
 
 
 (defn identity-targets
-  "Identity-only targets from the fixed template's exact const/value fn-ref
-   bindings. An ordinary reference to the same target still requires its body."
+  "A reference needs only identity metadata when every use is a typed
+   fn-ref. Unknown external slots without an override still require a body."
   [records]
-  (let [identity? #(and (= :binding (:kind %))
-                        (= (:slot-id %) (ids/slot-id (ids/fn-id "core.logic" :const) :value))
-                        (= ids/fn-ref-type-id (:type-override-fn-id %))
+  (let [slots (into {} (keep #(when (= :slot (:kind %)) [(:id %) %])) records)
+        identity? #(and (= :binding (:kind %))
+                        (ids/identity-edge? % (get slots (:slot-id %)))
                         (not (:value-present %)) (not (:resolver-fn-id %)))
         ordinary (external-identities (map #(if (identity? %) (dissoc % :ref-fn-id) %) records))]
     (into #{} (comp (filter identity?) (map :ref-fn-id) (remove ordinary)) records)))

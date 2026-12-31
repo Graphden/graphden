@@ -84,10 +84,16 @@
 
 (deftest template-identity-targets-never-hide-an-ordinary-reference
   (let [target (random-uuid)
+        slot {:kind :slot :id (random-uuid) :type-fn-id ids/fn-ref-type-id}
         identity-binding {:kind :binding :id (random-uuid) :fn-id (random-uuid)
-                          :slot-id (ids/slot-id (ids/fn-id "core.logic" :const) :value)
+                          :slot-id (:id slot)
                           :type-override-fn-id ids/fn-ref-type-id :ref-fn-id target :value-present false}]
     (is (= #{target} (bundle/identity-targets [identity-binding])))
+    (let [inherited (dissoc identity-binding :type-override-fn-id)]
+      (is (= #{target} (bundle/identity-targets [slot inherited])))
+      (is (= #{} (bundle/identity-targets [inherited])))
+      (is (= #{} (bundle/identity-targets [slot (assoc inherited :type-override-fn-id (random-uuid))]))))
+    (is (= #{} (bundle/identity-targets [(assoc identity-binding :resolver-fn-id (random-uuid))])))
     (is (= #{} (bundle/identity-targets [identity-binding {:kind :binding-list-item :ref-fn-id target}])))
     (is (= #{} (bundle/identity-targets [(assoc identity-binding :value-present true :value "mixed")])))))
 

@@ -114,14 +114,25 @@
 
 
 (defn- proposed-row
-  [ctx graph {:keys [fn-id path ref-fn-id value value-format]} id]
-  (let [{[scope field-path :as address] :address :keys [type]} (visible-field graph path)
+  [ctx graph {:keys [fn-id path ref-fn-id value value-format binding-id]} id]
+  (let [row (when binding-id (structured/own-command-row fn-id (get-in ctx [:bindings id])))
+        editing (when binding-id
+                  (when-not (and row (= binding-id id) (structured/editable-binding? ctx graph id))
+                    (reject! :input/leaf-unavailable "This input binding is unavailable for editing"))
+                  [[fn-id (:scope-path row)] (:target-path row)])
+        route (when-not editing (visible-field graph path))
+        [scope field-path :as address] (or editing (:address route))
+        type (if editing (get-in graph [:public-input :bindings address :expected-type]) (:type route))
         value (when-not ref-fn-id
                 (if (= "tagged" value-format)
                   (wire-values/decode-typed-literal value)
                   (wire-values/decode-literal (wire-values/scalar-modes type) value)))
-        form (reduce (fn [form key] {key form}) (if ref-fn-id [:ref ::target] [:value value]) (rseq path))
-        bound (surface/bind-input ctx (:public-input graph) form {:name->id {::target ref-fn-id} :binding-id (constantly id)})
+        literal (if ref-fn-id [:ref ::target] [:value value])
+        options {:name->id {::target ref-fn-id} :binding-id (constantly id)}
+        bound (if editing
+                (surface/replace-expression ctx (:public-input graph) address id literal options)
+                (surface/bind-input ctx (:public-input graph)
+                                    (reduce (fn [form key] {key form}) literal (rseq path)) options))
         {:keys [binding-id expression]} (get bound address)]
     (when-not (and (= id binding-id)
                    (if ref-fn-id
@@ -135,7 +146,7 @@
 
 
 (defn checked-row
-  "Check the exact prospective row against the open field and its compiled postimage."
+  "Verify an open field or exact owned binding and its compiled postimage."
   [exec-ctx ctx {:keys [fn-id ref-fn-id] :as command} id]
   (let [before (structured/edit-analysis exec-ctx ctx fn-id)
         row (input/call-with-types ctx #(proposed-row ctx before command id))

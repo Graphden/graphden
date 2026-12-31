@@ -4,6 +4,7 @@
     [clojure.edn :as edn]
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.auth.provider :as auth]
+    [graphden.crud.structured-input-change :as change]
     [graphden.input.authoring-principal :as principal]
     [graphden.packages.sync :as pkg-sync]
     [graphden.storage.protocol.core :as sp]
@@ -85,3 +86,26 @@
                     :bind [] :configure [[[:value] {:type [:union :null :core.refinements/color]}]]}]
     (is (seq (sync! definition)))
     (is (uuid? (:input-type-fn-id (fn-named :nullable-copy))))))
+
+
+(deftest editing-a-value-does-not-require-a-valid-empty-intermediate
+  (let [definition {:namespace "seals.t" :name :text-choice :parent :core.logic/coalesce :input-format 2
+                    :input {:value {:type :any :description "Primary value, used when truthy; independent of the fallback's type." :required true}
+                            :default {:type :any :description "Fallback used when value is nil or false, returned as is including nil." :required true}}
+                    :return-type :text :bind [[:value [:value nil]] [:default [:value "fallback"]]]}
+        _ (sync! definition)
+        token (str (random-uuid))
+        ctx (assoc (:ctx ga/*bootstrap*) :auth-provider (auth/single-token-provider token))
+        storage (:storage ctx)
+        owner (:id (fn-named :text-choice))
+        row (some #(when (and (:value-present %) (nil? (:value %))) %) (sp/query-entities storage :input-binding {:fn-id owner}))
+        command {:fn-id owner :binding-id (:id row) :value "replacement"}]
+    (principal/with-standalone-request
+      ctx {:headers {"authorization" (str "Bearer " token)}}
+      (fn []
+        (let [approval (change/preview ctx :edit command)
+              result (change/apply! ctx :edit (merge command (select-keys approval [:expected-version :expected-state])))]
+          (is (:committed result))
+          (is (= (:id row) (:binding-id result)))
+          (is (thrown? clojure.lang.ExceptionInfo (change/preview ctx :edit (assoc command :value 42))))
+          (is (= "replacement" (:value (sp/read-entity storage :input-binding (:id row))))))))))

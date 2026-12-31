@@ -73,22 +73,9 @@
             (throw error)))))))
 
 
-(defn- checked-path
-  [exec-ctx ctx action {:keys [fn-id binding-id]} row]
-  (input/call-with-types
-    ctx
-    (fn []
-      (when (= action :edit)
-        (let [before (structured/edit-analysis exec-ctx ctx fn-id)]
-          (when-not (structured/editable-binding? ctx before binding-id)
-            (reject! :input/leaf-unavailable "This input binding is unavailable for editing"))))
-      (open-path exec-ctx (update ctx :bindings dissoc binding-id) fn-id row))))
-
-
 (defn- replacement
-  [exec-ctx ctx row {:keys [binding-id] :as command} path]
-  (let [opened (update ctx :bindings dissoc binding-id)
-        new-row (bind/checked-row exec-ctx opened (assoc command :path path) binding-id)
+  [exec-ctx ctx row {:keys [binding-id] :as command}]
+  (let [new-row (bind/checked-row exec-ctx ctx command binding-id)
         expression (juxt :expression-kind :ref-fn-id :value)]
     (when (= (expression row) (expression new-row))
       (reject! :input/no-change "Supply a different expression"))
@@ -109,7 +96,8 @@
                     (when (authoring/inline-secret? exec-ctx fn-id secret) secret)))
                 (reject! :input/leaf-unavailable "This input binding is unavailable for editing"))
         _ (input-storage/binding-call storage :check fn-id binding-id #(writer/assert-write-authorized! storage :input-binding {} binding-id))
-        path (checked-path exec-ctx base action command row)
+        _ (when (= :remove action)
+            (input/call-with-types base #(open-path exec-ctx (update base :bindings dissoc binding-id) fn-id row)))
         ctx (if ref-fn-id (bind/reference-context exec-ctx storage fn-id ref-fn-id) base)
         version (get (input-storage/binding-versions storage {binding-id fn-id}) binding-id)
         _ (when-not (and version (or (nil? expected-version) (= expected-version version)))
@@ -131,7 +119,7 @@
             (fn []
               (invariant/offer-command-view! storage branch binding-id (assoc-in ctx [:bindings binding-id] row))
               (check-detachable! storage row version))))))
-    (let [patch (when (= action :edit) (replacement exec-ctx ctx row command path))]
+    (let [patch (when (= action :edit) (replacement exec-ctx ctx row command))]
       {:owner (get-in ctx [:fns fn-id]) :expected-state basis :expected-version version
        :prior-ref (:ref-fn-id row) :patch patch :proof (input-storage/binding-proof storage action (merge row patch) version)})))
 

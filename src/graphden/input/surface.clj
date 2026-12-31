@@ -534,10 +534,8 @@
     value))
 
 
-(defn- bind-route
+(defn- bind-expression
   [surface state node form options]
-  (when-not (:whole-bindable? node)
-    (context/reject! :occupied-public-input {:address (:address node)}))
   (let [[scope path] (:address node)
         contract (get-in surface [:scope-contracts scope])
         form (if (and (vector? form) (= :value (first form)) (= 2 (count form)))
@@ -546,6 +544,36 @@
         full-form (reduce (fn [form name] {name form}) form (reverse (field-names contract path)))
         expression (syntax/parse-expression contract scope full-form options)]
     (input/bind-input contract state scope expression)))
+
+
+(defn- bind-route
+  [surface state node form options]
+  (when-not (:whole-bindable? node)
+    (context/reject! :occupied-public-input {:address (:address node)}))
+  (bind-expression surface state node form options))
+
+
+(defn- public-record
+  [node]
+  (let [public (some-> (:public-name node) keyword)]
+    (cond-> node
+      public (assoc :name public :declared-name (:name node))
+      (:fields node) (update :fields #(named-fields (mapv public-record %))))))
+
+
+(defn replace-expression
+  "Replace one owned occurrence in a frozen surface. A temporarily vacant
+   field need not satisfy the return contract. The caller checks the postimage."
+  [ctx surface [scope path :as address] id form options]
+  (validate-snapshot! ctx surface)
+  (let [prior (get-in surface [:bindings address])
+        contract (get-in surface [:scope-contracts scope])]
+    (when-not (and (uuid? id) (= id (:binding-id prior))
+                   (= (:fn-id surface) (:origin-fn-id prior) (first scope)))
+      (context/reject! :unknown-public-input {}))
+    (bind-expression surface (dissoc (:bindings surface) address)
+                     (assoc (public-record (descriptor/node-at contract path)) :address address)
+                     form (assoc options :binding-id (constantly id)))))
 
 
 (defn bind-input

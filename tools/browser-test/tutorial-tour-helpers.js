@@ -711,11 +711,19 @@ async function changeTourInput(page, owner, field, action, value, dialogTitle, p
     if (typeof value === 'boolean' && !json) await control.selectOption(String(value));
     else await control.fill(typeof value === 'string' && !json ? value : JSON.stringify(value));
   }
+  // A rejected preview ends the command. No apply request follows it.
+  const ownerId = await card.getAttribute('data-original-fn-id');
   const [response] = await Promise.all([
-    page.waitForResponse(r => new URL(r.url()).pathname === '/api/structured-input/apply'
-      && r.request().method() === 'POST', {timeout: 150000}),
+    page.waitForResponse(r => {
+      const path = new URL(r.url()).pathname;
+      if (r.request().method() !== 'POST' || !(path === '/api/structured-input/apply'
+        || (path === '/api/structured-input/preview' && !r.ok()))) return false;
+      return r.request().postDataJSON()['fn-id'] === ownerId;
+    }, {timeout: 150000}),
     dialog.getByRole('button', {name: action === 'Edit' ? 'Save' : action, exact: true}).click(),
   ]);
+  if (!response.ok()) throw Error(action + ' ' + field + ' failed at '
+    + new URL(response.url()).pathname + ' (HTTP ' + response.status() + ')');
   const command = response.request().postDataJSON();
   if (action === 'Bind') assert(JSON.stringify(command.path) === JSON.stringify([field]), 'bound ' + field);
   if (action === 'Bind' || action === 'Edit') assert(JSON.stringify(command.value) === JSON.stringify(value), 'submitted value');

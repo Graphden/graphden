@@ -389,10 +389,10 @@
     (with-redefs [run/editor-analysis analyze
                   run/checked-analysis analyze
                   structured/analyze (fn [& _] (throw (AssertionError. "Lost the native signature")))]
-      (let [row (bind/checked-row {} ctx command id)
+      (let [row (bind/checked-row {} ctx (dissoc command :binding-id) id)
             post (assoc-in ctx [:bindings id] row)
-            path (#'change/checked-path {} post :remove command row)
-            edit (#'change/replacement {} post row (assoc command :value "second") path)
+            path (#'change/open-path {} ctx owner row)
+            edit (#'change/replacement {} post row (assoc command :value "second"))
             renamed (#'metadata/proposal {} ctx (assoc command :new-name "endpoint"))
             marker (:row renamed)
             named (assoc-in ctx [:bindings (:id marker)] marker)
@@ -404,7 +404,7 @@
         (is (= marker (:row reset))))
       (with-redefs [run/checked-analysis (fn [exec snapshot root]
                                            (when (empty? (:bindings snapshot)) (analyze exec snapshot root)))]
-        (is (thrown? clojure.lang.ExceptionInfo (bind/checked-row {} ctx command id)))
+        (is (thrown? clojure.lang.ExceptionInfo (bind/checked-row {} ctx (dissoc command :binding-id) id)))
         (is (thrown? clojure.lang.ExceptionInfo (#'metadata/proposal {} ctx (assoc command :new-name "endpoint"))))))))
 
 

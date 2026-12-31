@@ -162,3 +162,37 @@ test('a pending POST finishes in its remounted conversation without a second sub
     'entity-name': 'fn', 'entity-id': 'fixture'}]}); await drain();
   assert.equal(root.querySelector('.branch-comment-body').textContent, 'Keep my draft');
 });
+
+test('verification starts before the diff and a replaced dialog never opens threads', async () => {
+  const document = createDocument();
+  const modal = document.createElement('div');
+  document.body.appendChild(modal);
+  for (const name of ['branch-diff-overlay', 'branch-diff-close', 'branch-diff-header-into', 'branch-diff-body']) {
+    const element = document.createElement('div');
+    element.className = name;
+    modal.appendChild(element);
+  }
+  const pending = [];
+  const context = vm.createContext({document, console,
+    API: {api_branches: '/branches', api_branches_ref_diff_view: id => '/changes/' + id},
+    authFetch: url => new Promise(resolve => pending.push({url, resolve})),
+    gdEscapeHtml: text => text, focusIntoDialog() {}, setSiblingsInert() {}, gdDiffDisposeReviewWithin() {}});
+  context.window = context;
+  vm.runInContext(fs.readFileSync(path.join(__dirname,
+    '../../resources/packages/app/editor/editor-branch-diff.js'), 'utf8'), context);
+  context.ensureBranchDiffModal = () => modal;
+  const review = context.showReviewDialog('new topic', 'source');
+  pending.shift().resolve({json: async () => ({branches: [
+    {id: 'source', name: 'new topic', 'base-branch-id': 'base'}, {id: 'base', name: 'topic'},
+  ]})});
+  await drain();
+  assert.deepEqual(pending.map(row => row.url).sort(),
+    ['/changes/base?against=source', '/partials/branch-verification?branch=new%20topic']);
+  const body = modal.querySelector('.branch-diff-body');
+  assert.ok(body.querySelector('.bd-review-verification'));
+  body.remove();
+  for (const {resolve} of pending) resolve({ok: true, text: async () => '', json: async () => ({ok: true})});
+  await review;
+  assert.equal(pending.length, 2);
+  assert.equal(body.querySelector('.branch-diff-error'), null);
+});

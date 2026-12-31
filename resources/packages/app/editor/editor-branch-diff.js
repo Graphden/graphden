@@ -96,6 +96,7 @@ async function showReviewDialog(sourceName, sourceRef) {
     // the base row + the id-safe refs.
     const rows = (await (await window.authFetch(API.api_branches)).json())
       ?.branches || [];
+    if (!body.isConnected || modal.classList.contains('hidden')) return;
     const srcRow = rows.find((b) => b.name === sourceName)
       || rows.find((b) => b.id === sourceRef);
     const baseRow = srcRow
@@ -111,19 +112,23 @@ async function showReviewDialog(sourceName, sourceRef) {
     // --- "What changed" — collapsible, client-rendered from the same
     // grouped JSON compare mode uses. Fetched eagerly (the count in
     // the summary IS the review's headline).
+    const details = document.createElement('details');
+    details.className = 'bd-review-changes';
+    const summary = document.createElement('summary');
+    summary.textContent = 'What changed — loading…';
+    details.appendChild(summary);
+    body.appendChild(details);
+    // Source verification is independent of the comparison against its base.
+    renderBranchVerification(body, sourceName);
     const view = await (await window.authFetch(
       API.api_branches_ref_diff_view(baseRow?.id || baseName)
       + '?against=' + encodeURIComponent(sourceRef))).json();
-    const details = document.createElement('details');
-    details.className = 'bd-review-changes';
+    if (!body.isConnected || modal.classList.contains('hidden')) return;
     details.open = (view.count || 0) > 0 && (view.count || 0) <= 20;
-    const summary = document.createElement('summary');
     summary.textContent = 'What changed — ' + (view.count || 0)
       + ' difference(s) across ' + (view.groups?.length || 0) + ' function(s)';
-    details.appendChild(summary);
     const listMount = document.createElement('div');
     details.appendChild(listMount);
-    body.appendChild(details);
     if (typeof gdDiffRenderGroups === 'function') {
       gdDiffRenderGroups(listMount, view.groups || []);
     }
@@ -131,12 +136,6 @@ async function showReviewDialog(sourceName, sourceRef) {
       summary.textContent = 'What changed — unavailable ('
         + (view.error || 'error') + ')';
     }
-
-    // --- "Verified on this branch" — what the proposal's author actually
-    // ran: the branch's test statuses + its newest executions, server-
-    // rendered ON the source branch (`?branch=`). The reviewer sees
-    // evidence, not a claim.
-    renderBranchVerification(body, sourceName);
 
     // Effect-set chips on the rendered rows (base vs source).
     annotateDiffEffects(body, sourceName, baseName);

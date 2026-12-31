@@ -155,3 +155,18 @@
     (doseq [expected ["network" [nil] ["made-up"] {:db true}]]
       (is (not (accepted? (assoc child :expects-effects expected)))))
     (is (not (accepted? (assoc child :effects #{:network}))))))
+
+
+(deftest partially-specialized-results-keep-only-checked-open-variables
+  (let [frozen {:bindings {(random-uuid) {:expression-kind "value" :value 1}}}
+        analysis {:status :checked :compiled-input? true
+                  :public-input {:root {:fields [{:name :fallback :type 't}]}}
+                  :scopes {[] {:signature {:args {:fallback 't} :effects #{} :execution #{:jvm-server}
+                                           :return '[:union :int t]}}}}
+        accepts? #(run/authorable-partial? frozen (update-in analysis [:scopes [] :signature] merge %))]
+    (is (accepts? {}))
+    (doseq [change [{:effects #{:network}} {:execution #{:browser-main}} {:return '[:union :int u]}
+                    {:return '[:union [:secret :text] t]} {:return :int}]]
+      (is (not (accepts? change))))
+    (is (not (run/authorable-partial? frozen (assoc analysis :compiled-input? false))))
+    (is (not (run/authorable-partial? {:bindings {:edge {:expression-kind "ref"}}} analysis)))))

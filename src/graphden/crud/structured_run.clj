@@ -523,6 +523,26 @@
               (every? types/well-formed? (cons return (vals args)))))))
 
 
+(defn authorable-partial?
+  "A checked literal specialization may leave an open result variable beside
+   concrete alternatives. A child can fill its source field without making
+   the parent runnable over HTTP. References still require full Run checks."
+  [frozen {:keys [status compiled-input? scopes public-input dependencies]}]
+  (let [{:keys [signature]} (get scopes [])
+        {:keys [return execution effects]} signature
+        alternatives (if (types/union-type? return) (types/union-members return) [return])
+        variables (filter types/type-var? alternatives)]
+    (and compiled-input? (= :checked status) (= 1 (count scopes)) (empty? dependencies)
+         (= #{} effects) (set? execution) (contains? execution :jvm-server)
+         (seq variables)
+         (every? #(and (= "value" (:expression-kind %)) (not (:resolver-fn-id %))) (vals (:bindings frozen)))
+         (every? #(parameter-template? (assoc signature :return %) (:root public-input)) variables)
+         (try
+           (input/call-with-types frozen #(run! values/contract (remove types/type-var? alternatives)))
+           true
+           (catch clojure.lang.ExceptionInfo error (rejection error) false)))))
+
+
 (defn- template-fields
   "The editor fills secret text through Vault and JSON lists through the
    list editor. Only omit exact declared types here. Run and binding

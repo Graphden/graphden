@@ -86,11 +86,9 @@
         (catch clojure.lang.ExceptionInfo error
           (if (= :authz/forbidden (:type (ex-data error))) false (throw error))))
       (and (extension-contract? ctx frozen parent)
-           ;; A configured parent must pass the full execution checks,
-           ;; including authorization of its references. The template
-           ;; fallback applies only to declarations with no saved bindings.
            (if (seq (:bindings frozen))
-             (some? (:runnable (or inspection (run/editor-input ctx frozen parent))))
+             (let [checked (or inspection (run/editor-input ctx frozen parent))]
+               (or (some? (:runnable checked)) (run/authorable-partial? frozen (:analysis checked))))
              (or runnable (run/authorable-package-root? ctx frozen parent)))))))
 
 

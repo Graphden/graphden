@@ -10,6 +10,7 @@
     [graphden.crud.structured-authoring :as authoring]
     [graphden.crud.validation :as validation]
     [graphden.input.context :as context]
+    [graphden.input.rows :as rows]
     [graphden.input.storage :as inputs]
     [graphden.packages.owned :as owned]
     [graphden.packages.records.ids :as ids]
@@ -29,7 +30,7 @@
   (let [row (get-in frozen [:bindings (:binding-id command)])]
     (when-not (and (= "ref" (:expression-kind row))
                    (= (:owner-fn-id command) (:fn-id row))
-                   (= (:slot-id command) (peek (:target-path row)))
+                   (= (:slot-id command) (rows/display-slot-id row))
                    (= (:source-fn-id command) (:expected-old-ref-id command) (:ref-fn-id row)))
       (reject! :inheritance/use-site-changed "The own reference binding no longer matches this source"))
     row))

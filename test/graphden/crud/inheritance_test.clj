@@ -540,7 +540,9 @@
         command {:action "variation" :kind "own-ref" :owner-fn-id (:id owner) :source-fn-id (:id source)
                  :binding-id (:id binding) :slot-id sid :expected-old-ref-id (:id source)}
         preview (inheritance/preview {:storage s} command)
+        wrong-anchor (inheritance/preview {:storage s} (assoc command :slot-id (random-uuid)))
         result (inheritance/apply! {:storage s} (accepted preview))]
+    (is (false? (:allowed wrong-anchor)) (pr-str wrong-anchor))
     (is (:allowed preview) (pr-str preview))
     (is (:ok result) (pr-str result))
     (is (= (:created-fn-id result) (:ref-fn-id (sp/read-entity s :input-binding (:id binding)))))

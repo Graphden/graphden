@@ -4,6 +4,7 @@
     [graphden.crud.structured-run :as run]
     [graphden.input.access :as access]
     [graphden.input.authoring-principal :as principal]
+    [graphden.input.inheritance :as inheritance]
     [graphden.input.migration :as migration]
     [graphden.input.read-view :as view]
     [graphden.input.signatures :as signatures]
@@ -56,18 +57,22 @@
   "Check the inherited declaration independently of the saved values.
    Walk only the authorized snapshot and verify the original donor."
   [ctx frozen parent]
-  (let [input (get-in frozen [:fns parent :input-type-fn-id])]
-    (loop [id parent seen #{}]
-      (when (and input (not (contains? seen id)))
-        (let [{:keys [parent-ids input-type-fn-id] :as row} (get-in frozen [:fns id])]
-          (when (= input input-type-fn-id)
-            (if (empty? parent-ids)
-              (package-contract? ctx frozen id)
-              (when (and (= 1 (count parent-ids)) (not (owned/owned-fn-id? id))
-                         (not-any? #(some? (get row %)) [:base-fn-id :return-type-fn-id :constraint :lambda-params])
-                         (empty? (get-in frozen [:members id])))
-                (when-let [guard (:execute-guard ctx)] (guard ctx (first parent-ids)))
-                (recur (first parent-ids) (conj seen id))))))))))
+  (let [input (get-in frozen [:fns parent :input-type-fn-id])
+        [base & derived] (inheritance/declaration-order frozen parent)]
+    (and input (package-contract? ctx frozen base)
+         (every? (fn [id]
+                   (let [{:keys [parent-ids input-type-fn-id] :as row} (get-in frozen [:fns id])]
+                     (and (seq parent-ids) (= input input-type-fn-id)
+                          (not (owned/owned-fn-id? id))
+                          (not-any? #(some? (get row %)) [:base-fn-id :return-type-fn-id :constraint :lambda-params])
+                          (empty? (get-in frozen [:members id])))))
+                 derived)
+         (= input (get-in frozen [:fns base :input-type-fn-id]))
+         (do
+           (when-let [guard (:execute-guard ctx)]
+             (doseq [id (cons base derived) :when (not= parent id)]
+               (guard ctx id)))
+           true))))
 
 
 (defn- extendable?
@@ -229,6 +234,18 @@
        (or (nil? expects-effects) (signatures/valid-declared-effects? expects-effects))))
 
 
+(defn- shared-extension?
+  "A diamond inherits one declaration and one implementation. Check the
+   combined graph as well as each donor before writing the new edges."
+  [ctx frozen {:keys [id parent-ids] :as child}]
+  (let [proposed (assoc-in frozen [:fns id] child)]
+    (and (extension-contract? ctx proposed id)
+         (every? #(extendable? ctx frozen % nil) parent-ids)
+         (if (seq (:bindings frozen))
+           (= :checked (:status (run/compiled-analysis ctx proposed id)))
+           (run/authorable-package-root? ctx proposed id)))))
+
+
 (defn create!
   "Derive the child input inside the ordinary authorized writer."
   [ctx storage {:keys [parent-ids] :as data}]
@@ -238,16 +255,19 @@
     (if (or admin-secret? (structured-parents? storage parent-ids))
       (let [[parent & more] parent-ids]
         (when-not (and (:authenticated? (principal/current)) (vs/versioned-storage? storage)
-                       (empty? more) (child-declaration? data))
+                       (or (empty? more) (and (not admin-secret?) (apply distinct? parent-ids)))
+                       (child-declaration? data))
           (deny!))
-        (let [frozen (view/collect storage parent (tenancy/browser-source-policy storage))
+        (let [frozen (view/collect-roots storage parent-ids (tenancy/browser-source-policy storage))
               input (get-in frozen [:fns parent :input-type-fn-id])
               id (or (:id data) (random-uuid))
               child (assoc data :id id :input-type-fn-id input)]
-          (when-not (and (if admin-secret?
-                           (secret-leaf-contract? ctx frozen parent)
-                           (extendable? ctx frozen parent nil))
-                         (not (owned/owned-fn-id? id)) (nil? (sp/read-entity (vs/unwrap storage) :fn id)))
+          (when-not (and (not (owned/owned-fn-id? id)) (not (contains? (:fns frozen) id))
+                         (nil? (sp/read-entity (vs/unwrap storage) :fn id))
+                         (cond
+                           admin-secret? (secret-leaf-contract? ctx frozen parent)
+                           (seq more) (shared-extension? ctx frozen child)
+                           :else (extendable? ctx frozen parent nil)))
             (deny!))
           (binding [vs/*enforce-require-merge?* true access/*package-input-types* {id input}]
             (child-call storage :write child

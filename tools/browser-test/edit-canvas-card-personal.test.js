@@ -138,11 +138,13 @@ const {observeUIPlanLoads, captureLoadedUIComponents, waitForLoadedUIComponents,
     await editLiteral(inheritance, '_label-declarations', 'vals', '0 12px', 1);
     const base = await page.evaluate(async () => {
       const result = {};
-      for (const name of ['const', 'add', 'env']) result[name] = (await resolveFnByName(name))?.id;
+      for (const name of ['const', 'env']) result[name] = (await resolveFnByName(name))?.id;
       return result;
     });
-    assert(base.const && base.add && base.env, 'native primitive identities resolved');
-    const mi = await createProbe(inheritance, 'mi', [base.const, base.add]);
+    assert(base.const && base.env, 'native primitive identities resolved');
+    const left = await createProbe(inheritance, 'left', [base.const]);
+    const right = await createProbe(inheritance, 'right', [base.const]);
+    const mi = await createProbe(inheritance, 'mi', [left.id, right.id]);
     const groupWitness = inheritance.manifest.functions.find(row => row.name === '_starts-group-remaining-3');
     await select(groupWitness.id);
     await page.evaluate(id => {

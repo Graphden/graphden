@@ -1,7 +1,7 @@
 (ns ^:integration ^:serial graphden.crud.structured-authoring-test
   (:require
     [cheshire.core :as json]
-    [clojure.test :refer [deftest is use-fixtures]]
+    [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.auth.provider :as auth]
     [graphden.executor.compile-runtime :as executor]
     [graphden.executor.interface :as exec]
@@ -81,6 +81,16 @@
     (is (<= 200 (:status created) 299) (pr-str created))
     (is (<= 200 (:status numeric) 299) (pr-str numeric))
     (is (= input (:input-type-fn-id (sp/read-entity storage :fn child))))
+    (testing "a diamond keeps one input identity and rejects conflicting implementations"
+      (is (<= 200 (:status (extend-native app token "profile-sibling" parent)) 299))
+      (let [other (:id (first (sp/query-entities storage :fn {:name "profile-sibling"})))
+            proposal #(extend-native app token %1 (str child "," %2))]
+        (is (<= 200 (:status (proposal "shared-profile" other)) 299))
+        (is (= [[child other] input]
+               ((juxt :parent-ids :input-type-fn-id)
+                (first (sp/query-entities storage :fn {:name "shared-profile"})))))
+        (is (>= (:status (proposal "duplicate-parent" child)) 400))
+        (is (>= (:status (proposal "conflicting-parent" ceil)) 400))))
     (let [ceil-input (:input-type-fn-id (sp/read-entity storage :fn ceil))]
       (is (uuid? ceil-input))
       (is (= ceil-input (:input-type-fn-id (first (sp/query-entities storage :fn {:name "ceil-child"}))))))

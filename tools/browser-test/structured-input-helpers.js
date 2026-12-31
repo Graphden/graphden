@@ -147,4 +147,25 @@ async function createLintPair(page, names) {
   return pair;
 }
 
-module.exports = {createLintPair, withInputChild, readInput, writeInput, withInputProbe, openInputs, submitInputDialog};
+async function setValueConstraint(page, owner, spelling, expectedId) {
+  const button = page.getByRole('button', {name: 'Constraints value', exact: true});
+  await button.press('Enter');
+  const dialog = page.getByRole('dialog', {name: 'Constraints for value', exact: true});
+  const picker = dialog.getByRole('combobox', {name: 'Input type constraint'});
+  await picker.selectOption({value: spelling});
+  const {command} = await submitInputDialog(page, dialog, 'Save', owner, 'configure');
+  assert.deepEqual(command.path, ['value']);
+  assert.equal(command.policy['type-override-fn-id'], expectedId);
+  const saved = await readInput(page, owner);
+  const policy = saved.policies?.find(row => row.path.length === 1 && row.path[0] === 'value');
+  assert.equal(policy?.policy['type-override-fn-id'], expectedId);
+  await page.waitForFunction(({id, expected}) => {
+    const view = window.gdStructuredInputFor(id);
+    const field = view?.policies?.find(row => row.path.length === 1 && row.path[0] === 'value');
+    return window.gdGraphEditsReady() && view?.status === 'available'
+      && field?.policy['type-override-fn-id'] === expected;
+  }, {id: owner, expected: expectedId});
+  return saved;
+}
+
+module.exports = {setValueConstraint, createLintPair, withInputChild, readInput, writeInput, withInputProbe, openInputs, submitInputDialog};

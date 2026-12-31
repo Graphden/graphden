@@ -74,6 +74,25 @@ function test(name, fn) {
   try { fn(); } catch (e) { failures += 1; console.error('  ✗ threw: ' + e.message); }
 }
 
+test('a nullable text editor mounts one unambiguous widget and keeps its own null switch', () => {
+  const form = document.createElement('div');
+  const branches = [0, 1].map(index => {
+    const branch = document.createElement('div');
+    branch.setAttribute('data-union-branch', String(index));
+    form.appendChild(branch);
+    return branch;
+  });
+  const widget = document.createElement('div');
+  widget.setAttribute('data-form-widget', 'text-editor');
+  branches[1].appendChild(widget);
+  assert(ctx.structuredTextWidgetRoot(form, true) === widget, 'only the widget enters the editor');
+  assert(ctx.structuredTextWidgetRoot(form, false) === form, 'ordinary unions stay intact');
+  const other = document.createElement('div');
+  other.setAttribute('data-form-widget', 'other');
+  branches[0].appendChild(other);
+  assert(ctx.structuredTextWidgetRoot(form, true) === null, 'ambiguous widgets keep the literal editor');
+});
+
 // A typed RECORD form as the server renders it: root carries
 // data-form-root; each field carries data-form-field + path + kind.
 function recordFormHost() {

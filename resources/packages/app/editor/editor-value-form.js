@@ -372,14 +372,26 @@ installPopoverDismiss({
   getReturnFocus: () => valueViewerAnchor,
 });
 
+// The structured editor already owns the null checkbox. Mount only the
+// non-null widget, without adding a second selector or a hidden null field.
+function structuredTextWidgetRoot(form, nullable) {
+  if (!nullable || !form?.querySelectorAll) return form;
+  const branches = form.querySelectorAll('[data-union-branch]');
+  if (!branches.length) return form;
+  const widgets = form.querySelectorAll('[data-form-widget]');
+  if (branches.length !== 2 || widgets.length !== 1) return null;
+  const branch = widgets[0].closest('[data-union-branch]');
+  return branch && [...branches].includes(branch) ? widgets[0] : null;
+}
+
 // Keep the checked structured value and version as the source of truth.
 // A late form may enhance an untouched editor, never replace a user's draft.
 async function installStructuredTextWidget(control, target, bindingId, modeButtons, nullOption) {
   const initial = structuredTextValue(control);
   const payload = await fetchValueForm({'fn-id': target.fnId, 'binding-id': bindingId});
   if (!payload?.form || payload.ok === false || !control.isConnected || control.readOnly
-      || !target.isCurrent() || structuredTextValue(control) !== initial) return;
-  const root = renderHiccup(payload.form);
+      || nullOption?.checked || !target.isCurrent() || structuredTextValue(control) !== initial) return;
+  const root = structuredTextWidgetRoot(renderHiccup(payload.form), !!nullOption);
   if (!root?.querySelectorAll) return;
   const fields = root.querySelectorAll('[data-form-field]');
   const field = fields[0];

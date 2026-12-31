@@ -2,7 +2,7 @@
 // cleanup, retained native controls and measured desktop/coarse geometry.
 const {componentsForRequest, decode: decodeComponentPlanReplies} = require('./component-plan-replies');
 const {chromium} = require('playwright');
-const {assert, newContext, api, BASE, waitForServerHealthy, getEntities} = require('./edit-test-helpers');
+const {assert, newContext, api, nodeApi, BASE, waitForServerHealthy, getEntities} = require('./edit-test-helpers');
 const {deleteCopiedNamespaces, editCopiedLiteral} = require('./structured-input-helpers');
 const {undoConfiguration} = require('./configuration-undo-test-helpers');
 const {unexpectedSelectiveCopyErrors} = require('./selective-copy-errors');
@@ -108,11 +108,15 @@ const {observeUIPlanLoads, captureLoadedUIComponents, waitForLoadedUIComponents,
     const namespace = copy.manifest.namespaces.find(row => copy.manifest.functions.some(fn => fn['namespace-id'] === row.id))
       || copy.manifest.namespaces.at(-1);
     const name = 'canvas-card-' + suffix + '-' + process.pid + '-' + Date.now().toString(36);
-    const created = await api(page, 'POST', '/api/entities/fn', 'name=' + name + '&namespace-id=' + namespace.id
+    const response = await nodeApi('POST', '/api/entities/fn', 'name=' + name + '&namespace-id=' + namespace.id
       + '&parent-ids=' + parents.join(',') + extra);
-    assert(created.ok || created.id || created.status === 200 || created.status === 201, 'owned presentation probe created (' + suffix + ', HTTP ' + created.status + ')');
-    const fn = (await getEntities(page, name)).fns.find(row => row.name === name);
-    assert(fn, 'exact created presentation probe'); probes.push(fn.id); return fn;
+    const created = await response.json().catch(() => null);
+    assert(response.ok, 'owned presentation probe created (' + suffix + ', HTTP ' + response.status + ')');
+    const fn = (await getEntities(page, created?.id || name)).fns.find(row => row.name === name
+      && row['namespace-id'] === namespace.id);
+    assert(fn, 'exact created presentation probe');
+    probes.push(fn.id);
+    return fn;
   }
   try {
     await page.goto(BASE + '/#app.server/web-server');

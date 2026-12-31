@@ -30,6 +30,10 @@
                                  :expression-kind "value" :value "key" :value-present true :resolver-fn-id other}]}
         edges (refs/edges graph)
         uses (filter #(= target (:target-id %)) edges)]
+    (doseq [id [target root other parent (random-uuid)]]
+      (let [links (refs/usage-edges graph id)]
+        (is (= (filterv #(or (refs/execution-link? %) (= id (:target-id %))) edges) links))
+        (is (= (refs/shortest-path graph [root] id edges) (refs/shortest-path graph [root] id links)))))
     (is (= (filterv refs/execution-link? edges)
            (refs/execution-edges (assoc graph :fn-slots (lazy-seq (throw (ex-info "Unexpected declaration walk" {})))))))
     (is (= #{[root :ref-of] [root :slot-of] [other :slot-of]

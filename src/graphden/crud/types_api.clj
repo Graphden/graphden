@@ -790,7 +790,7 @@
    and every reverse lookup exclude that edge, no owner bodies are needed.
    A nil candidate set means the authority requires normal authorized reads."
   [ctx graph target]
-  (let [structural (refs/edges graph)]
+  (let [structural (refs/usage-edges graph target)]
     (if (or (not (::input-links graph))
             (and (not-any? #(= target (:target-id %)) structural)
                  (every? (fn [field]
@@ -798,7 +798,7 @@
                              (and (some? ids) (empty? ids))))
                          [:ref-fn-id :resolver-fn-id :type-override-fn-id])))
       structural
-      (usage-edges graph))))
+      (refs/usage-edges (with-input-links graph) target))))
 
 
 (defn types-usages-facts
@@ -819,8 +819,8 @@
                 (not visible?) []
                 (> (count owners) input-view/reference-batch-size)
                 (let [storage (request/require-storage ctx)
-                      selected (path-owners storage owners (refs/edges graph) target-id (set (map first roots)))]
-                  (refs/edges (update graph :input-bindings into (input-view/reference-bindings storage selected))))
+                      selected (path-owners storage owners (refs/execution-edges graph) target-id (set (map first roots)))]
+                  (refs/usage-edges (update graph :input-bindings into (input-view/reference-bindings storage selected)) target-id))
                 :else (target-usage-edges ctx graph target-id))
         reachability (reachability-facts parsed graph links roots)
         incoming (if visible?

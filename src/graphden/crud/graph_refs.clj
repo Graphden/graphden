@@ -5,32 +5,36 @@
 
 
 (defn- declaration-edges
-  [fns fn-slots slot-by-id edge]
-  (let [input-owners (group-by :input-type-fn-id (filter :input-type-fn-id fns))]
+  [fns fn-slots slot-by-id edge target-id]
+  (let [input-owners (delay (group-by :input-type-fn-id (filter :input-type-fn-id fns)))
+        declaration (fn [id type-id kind]
+                      (when (or (nil? target-id) (= target-id type-id))
+                        (edge id type-id kind nil)))]
     (concat
       (keep (fn [{:keys [id base-fn-id]}]
-              (edge id base-fn-id :base-of nil))
+              (declaration id base-fn-id :base-of))
             fns)
       (keep (fn [{:keys [id element-fn-id]}]
-              (edge id element-fn-id :element-of nil))
+              (declaration id element-fn-id :element-of))
             fns)
       (keep (fn [{:keys [id input-type-fn-id]}]
-              (edge id input-type-fn-id :input-of nil))
+              (declaration id input-type-fn-id :input-of))
             fns)
       (keep (fn [{:keys [id return-type-fn-id]}]
-              (edge id return-type-fn-id :return-of nil))
+              (declaration id return-type-fn-id :return-of))
             fns)
       (mapcat (fn [{:keys [fn-id slot-id]}]
                 (when-let [slot (get slot-by-id slot-id)]
-                  (let [owners (if-let [callers (input-owners fn-id)] (map :id callers) [fn-id])]
-                    (keep #(edge % (:type-fn-id slot) :slot-of (:name slot)) owners))))
+                  (when (or (nil? target-id) (= target-id (:type-fn-id slot)))
+                    (let [owners (if-let [callers (get @input-owners fn-id)] (map :id callers) [fn-id])]
+                      (keep #(edge % (:type-fn-id slot) :slot-of (:name slot)) owners)))))
               fn-slots))))
 
 
 (defn- collect-edges
   "One edge per semantic use. The caller must pass a graph already filtered for
    its viewer; this pure index does not make authorization decisions."
-  [{:keys [fns slots fn-slots input-bindings]} execution-only?]
+  [{:keys [fns slots fn-slots input-bindings]} execution-only? target-id]
   (let [visible-owners (into #{} (map :id) fns)
         slot-by-id (when (or (seq input-bindings) (not execution-only?))
                      (into {} (map (juxt :id identity)) slots))
@@ -50,23 +54,31 @@
                           label (:name (slot-by-id id))]
                       (keep identity [(edge fn-id ref-fn-id :ref-of label)
                                       (edge fn-id resolver-fn-id :resolver-of label)
-                                      (when-not execution-only? (edge fn-id type-override-fn-id :binding-of label))])))
+                                      (when (and (not execution-only?) (or (nil? target-id) (= target-id type-override-fn-id)))
+                                        (edge fn-id type-override-fn-id :binding-of label))])))
                   input-bindings)
           (when-not execution-only?
-            (declaration-edges fns fn-slots slot-by-id edge)))))))
+            (declaration-edges fns fn-slots slot-by-id edge target-id)))))))
 
 
 (defn edges
   "All visible semantic uses, including declaration and type dependencies."
   [graph]
-  (collect-edges graph false))
+  (collect-edges graph false nil))
 
 
 (defn execution-edges
   "Only parents, references and resolvers contribute to reverse counts.
    Never expand the shared input declarations for those counts."
   [graph]
-  (collect-edges graph true))
+  (collect-edges graph true nil))
+
+
+(defn usage-edges
+  "Keep every execution edge for shortest paths. Declaration and type
+   override edges matter only when they point at the requested identity."
+  [graph target-id]
+  (collect-edges graph false target-id))
 
 
 (defn by-source

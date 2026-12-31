@@ -183,29 +183,37 @@
         (throw error)))))
 
 
+(defn- writable-snapshot
+  [storage fn-id collect]
+  (writer/assert-write-authorized! storage :fn {} fn-id)
+  (when-let [reason (pkg/write-rejection storage :fn {:id fn-id})]
+    (reject! :authz/forbidden reason))
+  (when-not (or access/*offline?* (and (:authenticated? (principal/current))
+                                       (:input-type-fn-id (sp/read-entity storage :fn fn-id))))
+    (reject! :authz/forbidden "Structured input editing is unavailable"))
+  (let [frozen (collect)]
+    (when-not (or access/*offline?* (authoring/editable-input? storage frozen fn-id))
+      (reject! :authz/forbidden "Structured input editing is unavailable"))
+    frozen))
+
+
 (defn writable-context
   "Reauthorize the root and collect the sources visible on the writer connection."
   ([storage fn-id] (writable-context storage fn-id nil))
   ([storage fn-id detached]
-   (writer/assert-write-authorized! storage :fn {} fn-id)
-   (when-let [reason (pkg/write-rejection storage :fn {:id fn-id})]
-     (reject! :authz/forbidden reason))
-   (when-not (or access/*offline?* (and (:authenticated? (principal/current))
-                                        (:input-type-fn-id (sp/read-entity storage :fn fn-id))))
-     (reject! :authz/forbidden "Structured input editing is unavailable"))
-   (let [policy (tenancy/browser-source-policy storage)
-         frozen (if detached (read-view/collect-for-removal storage fn-id detached policy)
-                    (read-view/collect storage fn-id policy))]
-     (when-not (or access/*offline?* (authoring/editable-input? storage frozen fn-id))
-       (reject! :authz/forbidden "Structured input editing is unavailable"))
-     frozen)))
+   (writable-snapshot storage fn-id
+                      #(let [policy (tenancy/browser-source-policy storage)]
+                         (if detached (read-view/collect-for-removal storage fn-id detached policy)
+                             (read-view/collect storage fn-id policy))))))
 
 
 (defn- owner-plan
   [exec-ctx storage {:keys [fn-id ref-fn-id] :as command} apply?]
   (let [exec-ctx (assoc exec-ctx :storage storage)
-        owner (writable-context storage fn-id)
-        ctx (if ref-fn-id (reference-context exec-ctx storage fn-id ref-fn-id) owner)
+        ;; The joint collection already includes the full owner closure.
+        ctx (if ref-fn-id
+              (writable-snapshot storage fn-id #(reference-context exec-ctx storage fn-id ref-fn-id))
+              (writable-context storage fn-id))
         basis (preview-basis storage ctx command)
         _ (when (and apply? (not= basis (:expected-state command)))
             (reject! :input/stale-preview "Refresh the structured input before binding"))
@@ -275,7 +283,9 @@
   "Revalidate the proposed binding and its preview basis under the writer lock, then
    insert a binding version. The caller supplies the same command as preview."
   [ctx request]
-  (shield/run!
+  ;; A reference can span two complete dependency graphs. Keep validation,
+  ;; the guarded commit and publication within the bounded bulk deadline.
+  (shield/run-bulk!
     (fn []
       (let [storage (request/require-storage ctx)
             command (normalize-command request)

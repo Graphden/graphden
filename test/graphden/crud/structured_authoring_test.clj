@@ -8,6 +8,7 @@
     [graphden.executor.test-setup :as setup]
     [graphden.input.access :as access]
     [graphden.input.migration :as migration]
+    [graphden.input.read-view :as read-view]
     [graphden.input.rows :as rows]
     [graphden.packages.records.ids :as ids]
     [graphden.storage.protocol.core :as sp]
@@ -190,10 +191,17 @@
         created (extend-native origin token name uppercase)
         target (:id (first (sp/query-entities storage :fn {:name name})))
         proposal (assoc action :ref-fn-id target)
-        before (command origin token "preview" proposal)
+        reads (atom [])
+        collect read-view/collect-roots
+        before (with-redefs [read-view/collect-roots
+                             (fn [st roots policy]
+                               (when (some #{(:fn-id action)} roots) (swap! reads conj roots))
+                               (collect st roots policy))]
+                 (command origin token "preview" proposal))
         literal {:fn-id target :action "bind" :path ["string"] :value "changed"}
         edit (command origin token "preview" literal)]
     (is (<= 200 (:status created) 299))
+    (is (= [[(:fn-id action) target]] @reads) "preview collects the owner and target together")
     (is (true? (:ok before)) (pr-str before))
     (is (true? (:committed (command origin token "apply" (assoc literal :expected-state (:expected-state edit))))))
     (is (= 409 (:http (command origin token "apply" (assoc proposal :expected-state (:expected-state before))))))))

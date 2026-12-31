@@ -220,6 +220,12 @@ async function run() {
   }
   assert.equal(ctx.structuredJsonDraft(['map', [record[1][0], record[1][0]]]), undefined);
   assert.equal(ctx.structuredJsonDraft(['vector', [['set', []]]]), undefined);
+  for (const type of ['sequence', ['union', 'null', 'sequence'], ['list', 'any']]) {
+    assert.deepEqual(Array.from(ctx.structuredJsonType(type)), ['list', 'any']);
+    assert.throws(() => ctx.structuredJsonCommand('not an array', type), /JSON array/);
+    const draft = ctx.structuredJsonDraft(['vector', [['string', 'a'], ['bool', false]]], type);
+    assert.deepEqual(Array.from(draft), ['a', false]);
+  }
   const setType = {tags: ['union', 'null', ['set', 'keyword']]};
   const tags = {tags: [':a', ':ns/b']};
   const setWire = ctx.structuredJsonCommand(tags, setType);
@@ -302,6 +308,12 @@ async function run() {
   assert.deepEqual(JSON.parse(JSON.stringify(typedKeys.value)), ['map', [[['uuid', id], ['vector', [['string', 'name']]]]]]);
   assert.deepEqual(JSON.parse(JSON.stringify(ctx.structuredJsonDraft(typedKeys.value, idMap))), {[id]: ['name']});
   assert.throws(() => ctx.structuredJsonCommand({[id]: [], [id.toUpperCase()]: []}, idMap), /Duplicate UUID/);
+  ctx.openStructuredInputPopover({}, target, 'bind', {path: ['steps'], type: 'sequence'});
+  format = null;
+  const sequence = popover.makeControl(compoundHost);
+  assert.equal(format.children[0].textContent, 'List (JSON array)');
+  sequence.value = '"single"';
+  assert.match((await popover.doSave(sequence, dialog)).error, /JSON array/);
   const methods = ['list', 'keyword'];
   const verbs = ['vector', [['keyword', null, 'get'], ['keyword', 'custom', 'verb']]];
   const methodDraft = ctx.structuredJsonDraft(verbs, methods);

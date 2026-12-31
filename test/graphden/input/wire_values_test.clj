@@ -144,6 +144,17 @@
     (is (thrown? clojure.lang.ExceptionInfo (#'run/check-input-contract! {:method type})))))
 
 
+(deftest sequence-inputs-accept-the-same-list-envelope-as-untyped-lists
+  (doseq [type [:sequence [:union :null :sequence] [:list :any]]]
+    (let [formats (wire/argument-formats {:routes {[:items] {:kind :input-field :type type}}})
+          items ["text" false 3]
+          tagged {:tagged-list (:edit-value (wire/edit-literal nil items))}]
+      (is (= :list (wire/tagged-input-kind type)))
+      (is (= {:items items} (wire/decode-arguments formats {:items tagged})))
+      (is (= {:items items} (wire/decode-arguments formats {:items items})))))
+  (is (nil? (wire/tagged-input-kind [:union :sequence [:map :keyword :any]]))))
+
+
 (deftest list-run-distinguishes-explicit-typed-elements-from-ordinary-json-arrays
   (let [type [:union :null [:list :keyword]]
         {:keys [owner context]} (typed-field type)

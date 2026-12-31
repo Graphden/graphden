@@ -76,7 +76,7 @@
     (when (seq present)
       (condp every? present
         #{:uuid} :uuid
-        types/list-type? :list
+        (some-fn #{:sequence} types/list-type?) :list
         types/set-type? :set
         nil))))
 

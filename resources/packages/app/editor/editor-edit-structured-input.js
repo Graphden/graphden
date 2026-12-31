@@ -111,7 +111,8 @@ function structuredJsonType(type) {
       shape = dereferenceType(arms[0]);
     } else break;
   }
-  return shape;
+  // The sequence primitive carries a list without an element constraint.
+  return shape === 'sequence' ? ['list', 'any'] : shape;
 }
 
 function structuredSetShape(type) {
@@ -430,7 +431,7 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
   const kind = rename ? 'text' : uuid ? 'uuid' : nullableKind || structuredRunValueKind(type);
   const valueKind = kind === 'json' ? 'any' : kind;
   const compound = !rename && !scalarModes?.length
-    && valueKind === 'any' && (encoded || taggedOnly || expectedType === 'any' || (expectedType && typeof expectedType === 'object'));
+    && valueKind === 'any' && (encoded || taggedOnly || listShape || setShape || expectedType === 'any' || (expectedType && typeof expectedType === 'object'));
   const storedNull = Object.hasOwn(field, 'editValue') && field.editValue === null;
   const initialText = storedNull && nullableKind ? '' : uuid ? field.editValue?.[1] : valueKind === 'text' ? field.editValue
     : JSON.stringify(simple ?? field.editValue, null, compound ? 2 : 0);

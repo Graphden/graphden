@@ -31,14 +31,16 @@ const source = process.env.GRAPHDEN_CANVAS_SOURCE_ROOT || path.join(__dirname, '
       window.lookups = {fnMap: new Map([['own', {id: 'own', name: 'fixture'}]]),
         bindingMap: new Map(), slotMap: new Map()};
       window.implementationFnIds = new Set(['own']);
-      window.argRowFromNode = data => data.arg || null;
+      window.gdStructuredInputFor = id => id === 'own' ? {status: 'available', occupied: [
+        {'display-id': 'slot', 'binding-id': 'binding', path: ['value'], type: 'text', 'edit-value': ' '},
+      ]} : null;
       window.truncateLabel = (text, limit) => text.length > limit ? text.slice(0, limit) + '…' : text;
       window.enterArgValueEditMode = (arg, content) => {
-        fixture.check(arg === fixture.arg && content === fixture.content, 'native value action keeps exact arg/anchor');
+        fixture.check(arg['binding-id'] === 'binding' && arg['fn-id'] === 'own' && content === fixture.content, 'native value action keeps exact arg/anchor');
         fixture.edits++;
       };
     });
-    for (const file of ['editor-passive-canvas.js', 'editor-canvas-graph.js', 'editor-canvas-values-graph.js',
+    for (const file of ['editor-data.js', 'editor-passive-canvas.js', 'editor-canvas-graph.js', 'editor-canvas-values-graph.js',
       'editor-canvas-type-structure-graph.js', 'editor-canvas-bindings-graph.js',
       'editor-overlay-manager.js', 'editor-drag.js', 'editor-overlay-arg.js', 'editor-overlay-edge-label.js']) {
       await page.addScriptTag({path: path.join(source, 'resources/packages/app/editor', file)});
@@ -47,9 +49,9 @@ const source = process.env.GRAPHDEN_CANVAS_SOURCE_ROOT || path.join(__dirname, '
     await page.evaluate(() => {
       const {check} = fixture;
       const container = document.getElementById('canvas');
-      fixture.arg = {'fn-id': 'own', type: 'text'};
+      fixture.arg = {fnId: 'own', slotId: 'slot', argType: 'text'};
       const literal = (id, secretRef) => {
-        const data = {label: secretRef ? '/vault/native-path' : '" "', arg: fixture.arg, secretRef,
+        const data = {label: secretRef ? '/vault/native-path' : '" "', ...fixture.arg, secretRef,
           literalRepr: ['svg', {width: '12', height: '12'}, ['rect', {width: '12', height: '12', fill: '#1234'}]]};
         createArgOverlay({id: () => id, data: key => key === undefined ? data : data[key]}, container);
         return getNodeOverlay(id);
@@ -60,7 +62,7 @@ const source = process.env.GRAPHDEN_CANVAS_SOURCE_ROOT || path.join(__dirname, '
       fixture.preview = fixture.content.querySelector('.arg-literal-preview');
       fixture.valueHost = fixture.content.querySelector('.gd-canvas-body-host');
       fixture.chip = fixture.node.querySelector('.arg-type-chip');
-      const edge = {argName: 'value', arg: fixture.arg, typeChain: [{type: 'text'},
+      const edge = {argName: 'value', ...fixture.arg, typeChain: [{type: 'text'},
         {type: 'any', fns: ['base'], source: 'slot'},
         {type: 'text', fns: ['child'], source: 'binding-override'}]};
       fixture.edge = buildEdgeLabelOverlay({id: () => 'edge', data: key => key === undefined ? edge : edge[key]},

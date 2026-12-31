@@ -136,26 +136,8 @@ async function candidate(page, name, compatible) {
 (async () => {
   await waitForServerHealthy();
   const {browser, page} = await newContext(chromium, {boot: false});
-  await page.addInitScript(() => {
-    window.__executionRootEvents = [];
-    for (const name of ['gd-editor-root-changing', 'gd-editor-root-ready', 'gd-editor-root-error',
-      'gd-auth-changed', 'gd-graph-changed']) {
-      window.addEventListener(name, event => window.__executionRootEvents.push([name, Math.round(performance.now()), event.detail?.message]));
-    }
-  });
-  const errors = [];
-  page.on('pageerror', error => { errors.push(error.message); console.log('execution pageerror', error.message.slice(0, 400)); });
-  let consoleErrors = 0;
-  page.on('console', message => { if (message.type() === 'error' && consoleErrors++ < 3) console.log('execution console.error', message.text().slice(0, 600)); });
-  page.on('response', async response => {
-    if (new URL(response.url()).pathname === '/api/types/candidates' && !response.ok()) {
-      console.log('execution candidates HTTP' + response.status(), (await response.text().catch(() => 'unavailable')).slice(0, 600));
-    }
-    if (response.status() !== 422) return;
-    const url = new URL(response.url());
-    const body = await response.text().catch(() => 'unavailable');
-    console.log('execution HTTP422', url.pathname + url.search, body.slice(0, 1200));
-  });
+  let pageErrors = 0;
+  page.on('pageerror', () => { pageErrors++; });
   page.on('dialog', dialog => dialog.accept());
   let prepared, baseline;
   try {
@@ -205,26 +187,8 @@ async function candidate(page, name, compatible) {
     const root = await entry(page);
     assert(root.args.handlers[2][4][0] === 'execution-var', 'shared root retains generic execution variable');
     assert(root.args.handler[4][0] === 'execution-var', 'shared callback slot remains generic');
-    assert(errors.length === 0, 'execution editing produces no browser exceptions');
+    assert(pageErrors === 0, 'execution editing produces no browser exceptions');
     console.log('✓ execution contracts: rename, local map pin, sibling isolation and callback filtering');
-  } catch (error) {
-    const snapshot = await page.evaluate(() => {
-      const row = lookups.fnMap.get(selectedFnId);
-      const input = window.gdStructuredInputFor(selectedFnId);
-      return {url: location.href, rootEvents: window.__executionRootEvents,
-        selected: {id: row?.id, name: row?.name},
-        rich: richTypeEntryOf(row), status: input?.status, fields: input?.fields, policies: input?.policies,
-        panels: [...document.querySelectorAll('.type-inline-host')].map(panel => ({display: panel.style.display,
-          text: panel.textContent.slice(0, 800)})),
-        picker: [...document.querySelectorAll('.fn-picker-row')].map(row => ({className: row.className, name: row.dataset.fnName})),
-        pickerExpected: document.querySelector('.fn-picker-expected')?.textContent,
-        pickerReady: window.gdFnPickerGraph?.ready === true,
-        pickerRootAvailable: !!window.gdEditorRoot?.componentNow('fn-picker'),
-        popovers: [...document.querySelectorAll('.arg-value-edit-popover')].map(panel => panel.getAttribute('aria-label'))};
-    }).catch(() => ({snapshotUnavailable: true}));
-    console.log('execution finite DOM/type snapshot', JSON.stringify(snapshot));
-    await page.screenshot({path: '/tmp/graphden-a3-execution-panel-failure.png', fullPage: true}).catch(() => {});
-    throw error;
   } finally {
     try { if (prepared) await cleanupGraphFixture(page, prepared, baseline); }
     finally { await browser.close(); }

@@ -24,3 +24,30 @@
       (throw (ex-info "Editor template is unavailable"
                       {:type :browser-plan/unsupported :reason :invalid-configuration})))
     declaration))
+
+
+(defn items
+  "Build an ordered sequence of input expressions."
+  [forms]
+  [:list-builder {:tail :append-only :items (vec forms)}])
+
+
+(defn references
+  "Preserve reference identity in each list position."
+  [targets]
+  (items (for [target targets] [:ref target])))
+
+
+(defn pairs
+  "Construct a record with ordered key and value expressions."
+  [labels values]
+  {:parent :core.collections/zipmap
+   :input {:keys {:type [:list 'k]} :vals {:type [:list 'v]}}
+   :bind {:keys (items labels) :vals (items values)}})
+
+
+(defn identity-expression
+  "Capture an explicitly typed reference without invoking the target."
+  [target]
+  {:parent :core.logic/const :input {:value {:type 'a}}
+   :bind {:value [:ref target]} :configure {[:value] {:type :fn-ref}}})

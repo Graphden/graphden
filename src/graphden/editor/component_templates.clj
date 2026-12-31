@@ -87,30 +87,36 @@
     (mapv #(assoc (rebase/rewrite-references % qualify) :namespace destination) definitions)))
 
 
+(defn- manifest
+  [root label descriptors]
+  {:name label :namespace root :parent :core.collections/list
+   :return-type :app.ui-components/ui-component-manifest
+   :input {:items {:type [:list :any]}}
+   :bind {:items (source/references descriptors)}})
+
+
 (defn component-definitions
   "Ordinary descriptor graphs with terminal identity wrappers."
   [root prefix shipped roles]
   (let [local (fn [suffix] (keyword (str "_" prefix "-" suffix)))
         reference (fn [suffix] (keyword root (name (local suffix))))
-        definition (fn [suffix parent args]
-                     (cond-> {:name (local suffix) :namespace root :parent parent :args args}
-                       (= parent :core.logic/const) (assoc :return-type :uuid)
-                       (= suffix "entries") (assoc :return-type :app.ui-components/ui-component-entries)
-                       (= suffix "descriptor") (assoc :return-type :app.ui-components/ui-component-descriptor)
-                       (str/ends-with? suffix "-entry") (assoc :return-type :app.ui-components/ui-component-entry)))]
-    (into [(definition "component-id" :core.logic/const
-             {:value {:ref shipped :type :fn-ref}})
-           (definition "entries" :core.collections/list
-             {:items (mapv #(reference (str (name (first %)) "-entry")) roles)})
-           (definition "descriptor" :core.collections/zipmap
-             {:keys [{:value :component-id} {:value :entries}]
-              :vals [(reference "component-id") (reference "entries")]})]
+        identity-row (fn [suffix target]
+                       (assoc (source/identity-expression target)
+                              :name (local suffix) :namespace root :return-type :uuid))
+        record (fn [suffix result labels values]
+                 (assoc (source/pairs (for [label labels] [:value label]) values)
+                        :name (local suffix) :namespace root :return-type result))]
+    (into [(identity-row "component-id" shipped)
+           {:name (local "entries") :namespace root :parent :core.collections/list
+            :input {:items {:type [:list :any]}} :return-type :app.ui-components/ui-component-entries
+            :bind {:items (source/references (map #(reference (str (name (first %)) "-entry")) roles))}}
+           (record "descriptor" :app.ui-components/ui-component-descriptor
+                   [:component-id :entries] [[:ref (reference "component-id")] [:ref (reference "entries")]])]
           (mapcat (fn [[role target]]
-                    [(definition (str (name role) "-id") :core.logic/const
-                       {:value {:ref target :type :fn-ref}})
-                     (definition (str (name role) "-entry") :core.collections/zipmap
-                       {:keys [{:value :role} {:value :fn-id}]
-                        :vals [{:value role} (reference (str (name role) "-id"))]})]) roles))))
+                    (let [id (str (name role) "-id")]
+                      [(identity-row id target)
+                       (record (str (name role) "-entry") :app.ui-components/ui-component-entry
+                               [:role :fn-id] [[:value role] [:ref (reference id)]])])) roles))))
 
 
 (defn- copy-template
@@ -154,10 +160,8 @@
                                        (if (= :core.refinements/color-const reference)
                                          color-parent reference)))
                                 (copy-module "app/ui-theme-template" theme))
-        configuration {:name :ui :namespace root :parent :core.collections/list
-                       :return-type :app.ui-components/ui-component-manifest
-                       :description "Your ordinary component manifest. Each descriptor selects entry identities; browser effects remain host-owned."
-                       :args {:items (mapv #(keyword root (str "_" (:suffix %) "-descriptor")) shipped/templates)}}]
+        configuration (assoc (manifest root :ui (map #(keyword root (str "_" (:suffix %) "-descriptor")) shipped/templates))
+                             :description "Your ordinary component manifest. Each descriptor selects entry identities; browser effects remain host-owned.")]
     (when-not color-const
       (throw (ex-info "Installed UI templates are unavailable" {:type :browser-plan/unsupported})))
     (definition-closure
@@ -185,21 +189,19 @@
   (let [prefix (get groups group)
         copied (definitions root)
         configuration (first (filter #(= :ui (:name %)) copied))
-        new-list (assoc configuration :name :_new-components
-                        :args {:items [(keyword root (str "_" prefix "-descriptor"))]})
+        new-list (manifest root :_new-components [(keyword root (str "_" prefix "-descriptor"))])
         legacy-defs (mapcat (fn [[component roles]]
                               (component-definitions root (str "retained-" (get groups component))
                                                      (:reference (get config/component-contracts component))
                                                      roles)) legacy)
-        legacy-list {:name :_retained-components :namespace root :parent :core.collections/list
-                     :return-type :app.ui-components/ui-component-manifest
-                     :args {:items (mapv #(keyword root (str "_retained-" (get groups %) "-descriptor"))
-                                         (keys legacy))}}
+        legacy-list (manifest root :_retained-components
+                              (map #(keyword root (str "_retained-" (get groups %) "-descriptor")) (keys legacy)))
         existing (or retained (when (seq legacy) (keyword root "_retained-components")))
         configuration (if existing
                         (assoc configuration :parent :core.collections/concat
-                               :args {:colls [existing (keyword root "_new-components")]})
-                        (assoc configuration :args (:args new-list)))
+                               :input {:colls {:type [:list [:list :any]]}}
+                               :bind {:colls (source/references [existing (keyword root "_new-components")])})
+                        (assoc configuration :bind (:bind new-list)))
         all (into (vec (remove #(= :ui (:name %)) copied))
                   (concat [configuration] (when existing [new-list]) legacy-defs
                           (when (seq legacy) [legacy-list])))]

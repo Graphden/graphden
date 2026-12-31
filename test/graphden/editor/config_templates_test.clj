@@ -33,8 +33,17 @@
                                        (contains? #{:ui-components :_ui-components-identities} (:name %)))) interfaces)
         records (concat (ids/boot-primitive-records)
                         (parse/parse-module declarations names (index identity))
-                        (composition/fn-defs->records (into (vec shared) definitions) names (index identity)))]
+                        (composition/fn-defs->records (into (vec shared) (map compiler/component) definitions) names (index identity)))]
     (bundle/graph records)))
+
+
+(deftest configuration-sources-use-structured-bindings
+  (doseq [format-kind [true false :map]]
+    (let [definitions (templates/definitions "personal" :current/manifest format-kind)]
+      (is (not-any? #(contains? % :args) definitions))
+      (is (every? #(and (map? (:input %)) (map? (:bind %))) definitions))
+      (is (= [:ref :app.ui-config/editor-defaults]
+             (get-in (peek definitions) [:bind :maps 1 :items 0]))))))
 
 
 (deftest legacy-list-composition-retains-whole-root-and-shared-defaults
@@ -59,7 +68,7 @@
     (is (= (ids/fn-id "app.ui-tutorial-catalog" :catalog-query)
            (get-in configuration [:tutorial-catalog :query])))
     (let [changed (mapv #(if (= :_menu-view-id (:name %))
-                           (assoc-in % [:args :value :ref] :app.ui-inspector/inspector-view) %) definitions)]
+                           (assoc-in % [:bind :value 1] :app.ui-inspector/inspector-view) %) definitions)]
       (is (= (ids/fn-id "app.ui-inspector" :inspector-view)
              (get-in (config/configuration (graph changed) editor-id) [:account-menu :view]))
           "Later authored legacy edits are observed through the original root reference"))))

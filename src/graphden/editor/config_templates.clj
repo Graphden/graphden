@@ -41,54 +41,76 @@
                        (:fns (source/module "web/graph-metadata")))))))
 
 
-(defn- legacy-record
+(defn- role-entry
+  [root label role target]
+  (assoc (source/pairs [[:value :role] [:value :fn-id]] [[:value role] [:ref target]])
+         :name label :namespace root :return-type :app.ui-config/_component-entry))
+
+
+(defn- role-list
+  [root label targets]
+  {:name label :namespace root :parent :core.collections/list
+   :return-type :app.ui-config/_component-entries
+   :input {:items {:type [:list :any]}}
+   :bind {:items (source/references targets)}})
+
+
+(defn- editor
+  [root sources]
+  {:name :editor :namespace root :parent :core.collections/merge
+   :input {:maps {:type [:list [:union :null [:map 'a :any]]]}}
+   :bind {:maps (source/references (into [:app.ui-config/editor-defaults] sources))}})
+
+
+(defn- record-components
   [root reference]
   (let [roles [[:account-menu :initial :_legacy-menu-initial]
                [:account-menu :update :_legacy-menu-update]
                [:account-menu :view :_legacy-menu-view]
                [:fn-picker :view :_legacy-picker-view]]
         local #(keyword (str "_legacy-" (name %1) "-" (name %2)))
+        identity-name #(str (name (local %1 %2)) "-identity")
         entries (mapv (fn [[group role _]]
-                        {:name (local group role) :namespace root :parent :core.collections/zipmap
-                         :return-type :app.ui-config/_component-entry
-                         :args {:keys [{:value :role} {:value :fn-id}]
-                                :vals [{:value role} (keyword root (str (name (local group role)) "-identity"))]}})
+                        (role-entry root (local group role) role (keyword root (identity-name group role))))
                       roles)
         identities (mapv (fn [[group role getter]]
-                           {:name (keyword (str (name (local group role)) "-identity"))
+                           {:name (keyword (identity-name group role))
                             :namespace root :parent (keyword "app.ui-config" (name getter))
-                            :args {:coll {:ref reference}}}) roles)
+                            :input {:coll {:type :app.ui-components/_ui-components-identities}}
+                            :bind {:coll [:ref reference]}}) roles)
         groups (mapv (fn [group]
-                       {:name (keyword (str "_legacy-" (name group) "-entries")) :namespace root
-                        :parent :core.collections/list :return-type :app.ui-config/_component-entries
-                        :args {:items (mapv (fn [[entry-group role]] (keyword root (name (local entry-group role))))
-                                            (filter #(= group (first %)) roles))}})
+                       (role-list root (keyword (str "_legacy-" (name group) "-entries"))
+                                  (for [[component role] roles :when (= group component)]
+                                    (keyword root (name (local component role))))))
                      [:account-menu :fn-picker])]
     (into (into entries identities)
           (conj groups
-                {:name :_legacy-components :namespace root :parent :core.collections/zipmap
-                 :args {:keys [:app.ui-config/_account-menu-view-id :app.ui-config/_fn-picker-view-id]
-                        :vals [(keyword root "_legacy-account-menu-entries")
-                               (keyword root "_legacy-fn-picker-entries")]}}))))
+                (assoc (source/pairs [[:ref :app.ui-config/_account-menu-view-id] [:ref :app.ui-config/_fn-picker-view-id]]
+                                     [[:ref (keyword root "_legacy-account-menu-entries")]
+                                      [:ref (keyword root "_legacy-fn-picker-entries")]])
+                       :name :_legacy-components :namespace root)))))
+
+
+(defn- list-components
+  [root reference]
+  (let [input (fn [path label]
+                (some #(when (= label (:name %)) (:input %)) (:fns (source/module path))))]
+    [{:name :_legacy-descriptor-pairs :namespace root :parent :core.hof/map
+      :input (input "core/hof" :map)
+      :bind {:coll [:ref reference] :func [:ref :app.ui-config/_descriptor-pair]}}
+     {:name :_legacy-components :namespace root :parent :core.collections/into
+      :input (input "core/collections" :into)
+      :bind {:to [:value {}] :from [:ref (keyword root "_legacy-descriptor-pairs")]}}]))
 
 
 (defn definitions
-  "Use a fresh parser namespace/identity cohort, then persist in the exact
-   authorized home. Never derive cross-organization identity from a home path.
-   The legacy reference is an internal alias for one source-authorized UUID."
-  [root legacy-reference legacy-record?]
-  (if-not legacy-reference
-    [{:name :editor :namespace root :parent :app.ui-config/editor-defaults}]
-    (into (cond
-            (= :map legacy-record?) []
-            legacy-record? (legacy-record root legacy-reference)
-            :else [{:name :_legacy-descriptor-pairs :namespace root :parent :core.hof/map
-                    :args {:coll {:ref legacy-reference} :func {:ref :app.ui-config/_descriptor-pair}}}
-                   {:name :_legacy-components :namespace root :parent :core.collections/into
-                    :args {:to {:value {}} :from (keyword root "_legacy-descriptor-pairs")}}])
-          [{:name :editor :namespace root :parent :core.collections/merge
-            :args {:maps [:app.ui-config/editor-defaults
-                          (if (= :map legacy-record?) {:ref legacy-reference} (keyword root "_legacy-components"))]}}])))
+  "Compose defaults with a previously authorized record, list or map manifest."
+  [root reference record-format?]
+  (cond
+    (nil? reference) [{:name :editor :namespace root :parent :app.ui-config/editor-defaults}]
+    (= :map record-format?) [(editor root [reference])]
+    :else (conj (if record-format? (record-components root reference) (list-components root reference))
+                (editor root [(keyword root "_legacy-components")]))))
 
 
 (defn parse
@@ -106,13 +128,13 @@
          prior-reference (when prior-id (keyword root "_prior-editor"))
          cohort-definitions (mapv (fn [definition]
                                     (if (and prior-id (= :editor (:name definition)))
-                                      (update-in definition [:args :maps]
-                                                 #(into [(first %) {:ref prior-reference}] (rest %)))
+                                      (update-in definition [:bind :maps 1 :items]
+                                                 #(into [(first %) [:ref prior-reference]] (rest %)))
                                       definition))
                                   (definitions root reference legacy-record?))
          references (cond-> {} reference (assoc reference legacy-id)
                             prior-reference (assoc prior-reference prior-id))]
-     (assoc (cohort/parse-cohort root :editor cohort-definitions references (interfaces))
+     (assoc (cohort/parse-cohort root :editor (mapv compiler/component cohort-definitions) references (interfaces))
             :retained-reference reference))))
 
 
@@ -138,24 +160,18 @@
                                         {:name (keyword (name (local role))) :namespace root
                                          :parent (role-reference role)}) ordered)
                                  (map (fn [role]
-                                        {:name (keyword (name (identity-name role))) :namespace root
-                                         :parent :core.logic/const :return-type :fn-ref
-                                         :args {:value {:ref (local role) :type :fn-ref}}}) ordered)
+                                        (assoc (source/identity-expression (local role))
+                                               :name (keyword (name (identity-name role)))
+                                               :namespace root :return-type :fn-ref)) ordered)
                                  (map (fn [role]
-                                        {:name (keyword (name (entry-name role))) :namespace root
-                                         :parent :core.collections/zipmap :return-type :app.ui-config/_component-entry
-                                         :args {:keys [{:value :role} {:value :fn-id}]
-                                                :vals [{:value role} (identity-name role)]}}) ordered)
-                                 [{:name :_personal-entries :namespace root :parent :core.collections/list
-                                   :return-type :app.ui-config/_component-entries
-                                   :args {:items (mapv entry-name ordered)}}
-                                  {:name :_personal-components :namespace root :parent :core.collections/zipmap
-                                   :args {:keys [(keyword "app.ui-config" (str "_" (name component) "-view-id"))]
-                                          :vals [(keyword root "_personal-entries")]}}
-                                  {:name :editor :namespace root :parent :core.collections/merge
-                                   :args {:maps (cond-> [:app.ui-config/editor-defaults]
-                                                  prior-reference (conj {:ref prior-reference})
-                                                  true (conj (keyword root "_personal-components")))}}]))
+                                        (role-entry root (keyword (name (entry-name role))) role (identity-name role))) ordered)
+                                 [(role-list root :_personal-entries (map entry-name ordered))
+                                  (assoc (source/pairs [[:ref (keyword "app.ui-config" (str "_" (name component) "-view-id"))]]
+                                                       [[:ref (keyword root "_personal-entries")]])
+                                         :name :_personal-components :namespace root)
+                                  (editor root (cond-> []
+                                                 prior-reference (conj prior-reference)
+                                                 true (conj (keyword root "_personal-components"))))]))
           references (cond-> (into {} (map (fn [[role id]] [(role-reference role) id])) roles)
                        prior-reference (assoc prior-reference prior-id))]
-      (cohort/parse-cohort root :editor cohort-definitions references (interfaces)))))
+      (cohort/parse-cohort root :editor (mapv compiler/component cohort-definitions) references (interfaces)))))

@@ -51,7 +51,8 @@
         theme (str root ".theme")
         menu (str root ".menu")
         color (fn [leaf] (get-in by-name [[menu leaf] :bind :value]))
-        manifest-items (get-in by-name [[root :ui] :args :items])]
+        manifest-items (get-in by-name [[root :ui] :bind :items 1 :items])]
+    (is (not-any? #(contains? % :args) definitions))
     (is (= :core.refinements/color
            (get-in by-name [[theme :color-const] :return-type])))
     (is (= (keyword theme "color-const")
@@ -68,10 +69,11 @@
     (is (= (count manifest-items) (count (set manifest-items)))
         "Each component descriptor occurs exactly once")
     (is (= (set (keys config/component-contracts)) (set (keys templates/groups))))
-    (is (= (into #{} (map #(keyword root (str "_" % "-descriptor"))) (vals templates/groups))
+    (is (= (into #{} (map #(vector :ref (keyword root (str "_" % "-descriptor")))) (vals templates/groups))
            (set manifest-items)))
-    (is (= {:ref (keyword (str root ".recents") "recents-view") :type :fn-ref}
-           (get-in by-name [[root :_recents-view-id] :args :value])))))
+    (is (= [:ref (keyword (str root ".recents") "recents-view")]
+           (get-in by-name [[root :_recents-view-id] :bind :value])))
+    (is (= :fn-ref (get-in by-name [[root :_recents-view-id] :configure [:value] :type])))))
 
 
 (deftest fixed-abi-qualification-leaves-literal-reference-shaped-data-intact
@@ -129,8 +131,9 @@
     (is (contains? interfaces :core.hof/partition-by))
     (is (every? #(contains? #{root (str root ".tutorial-catalog")} (:namespace %)) selected))
     (is (some #(= :catalog-view (:name %)) selected))
-    (is (= {:ref (keyword (str root ".tutorial-catalog") "session-view") :type :fn-ref}
-           (get-in by-name [[root :_tutorial-catalog-query-id] :args :value])))))
+    (is (= [:ref (keyword (str root ".tutorial-catalog") "session-view")]
+           (get-in by-name [[root :_tutorial-catalog-query-id] :bind :value])))
+    (is (= :fn-ref (get-in by-name [[root :_tutorial-catalog-query-id] :configure [:value] :type])))))
 
 
 (deftest explorer-template-stays-finite-and-within-existing-receipt-bounds

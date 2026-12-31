@@ -30,7 +30,6 @@ const PROBE_FN = 'e2e-uses-const-probe-' + RUN_ID;
   const {browser, page} = await newContext(chromium);
   let failed = false;
   const ownedViews = new Set();
-  const ownedAdapters = new Set();
   const saveStarted = new WeakMap();
   let ownedProbeId = null;
   page.on('request', request => {
@@ -48,14 +47,6 @@ const PROBE_FN = 'e2e-uses-const-probe-' + RUN_ID;
     if (started) console.log('View save request failed:', JSON.stringify({elapsedMs: Date.now() - started,
       aborted: request.failure()?.errorText?.includes('ERR_ABORTED') === true}));
   });
-  async function recordFreshAdapters(id) {
-    const data = await api(page, 'GET', '/api/graph/entities?scope=subtree&root-id=' + encodeURIComponent(id));
-    const bindingIds = new Set((data.bindings || []).filter(row => row['fn-id'] === id).map(row => row.id));
-    const refs = new Set((data['list-items'] || []).filter(row => bindingIds.has(row['binding-id'])).map(row => row['ref-fn-id']));
-    // These are adapters of a brand-new view (no previous owner bindings).
-    // Never collect the target identities stored inside their fn-ref values.
-    for (const row of data.fns || []) if (refs.has(row.id) && /^_view-(uses|views)-/.test(row.name || '')) ownedAdapters.add(row.id);
-  }
   try {
     await page.goto(BASE + '/');
     await page.waitForFunction(() => typeof graphData !== 'undefined' && graphData
@@ -89,7 +80,7 @@ const PROBE_FN = 'e2e-uses-const-probe-' + RUN_ID;
     // 3. listed with the axes decoded
     const views = await api(page, 'GET', '/api/views');
     const a = (Array.isArray(views) ? views : []).find((v) => v.name === VIEW_A);
-    if (a) { ownedViews.add(a.id); await recordFreshAdapters(a.id); }
+    if (a) ownedViews.add(a.id);
     assert(a, 'GET /api/views lists the saved view (got: ' + JSON.stringify(views).slice(0, 200) + ')');
     assert(a && a.filters.uses.join() === constId && a.filters.namespaces.join() === 'app'
       && a.filters.effects.join() === 'network',
@@ -152,7 +143,7 @@ const PROBE_FN = 'e2e-uses-const-probe-' + RUN_ID;
       console.log('Second view diagnostic:', JSON.stringify({
         listedB, bindingIds: {also: alsoWrite['binding-id'], name: nameWrite['binding-id']},
         ownFns: (bGraph.fns || []).filter(row => row.id === bId),
-        ownBindings: (bGraph.bindings || []).filter(row => row['fn-id'] === bId),
+        occupied: (await readInput(page, bId)).occupied.map(row => row.path),
       }));
     }
     assert(listedB?.filters?.also?.includes(a.id) && listedB?.filters?.name === 'handler',
@@ -203,7 +194,7 @@ const PROBE_FN = 'e2e-uses-const-probe-' + RUN_ID;
     await page.getByRole('button', {name: 'Save in graph', exact: true}).click();
     await page.waitForFunction(name => gdActiveViewName() === name && gdActiveViewId(), VIEW_C, {timeout: 60000});
     const cId = await page.evaluate(() => gdActiveViewId());
-    ownedViews.add(cId); await recordFreshAdapters(cId);
+    ownedViews.add(cId);
     await page.keyboard.press('Escape');
     await page.click('#gd-ws-chip');
     await page.click('#gd-ws-pop [data-edit-view="' + cId + '"]');
@@ -330,23 +321,12 @@ const PROBE_FN = 'e2e-uses-const-probe-' + RUN_ID;
       }
     }
     try {
-      const entries = [...new Set([...ownedViews, ...ownedAdapters])].map(id => ({id}));
-      const graphs = await Promise.all([...ownedViews].map(id => api(page, 'GET',
-        '/api/graph/entities?scope=subtree&root-id=' + encodeURIComponent(id))));
-      assert(graphs.every(graph => Array.isArray(graph.fns) && Array.isArray(graph.bindings)
-        && Array.isArray(graph['list-items'])), 'owned cleanup dependency reads succeeded');
-      const graph = Object.fromEntries(['fns', 'bindings', 'list-items']
-        .map(key => [key, graphs.flatMap(part => part[key])]));
-      // Views consume adapters, and those adapters explicitly ref other views.
-      // Ordering hints cannot add an identity to the captured ownership set.
-      const ordered = await page.evaluate(({entries, graph}) =>
-        _tourOrderFnDeletes(entries, graph), {entries, graph});
-      assert(ordered.length === entries.length && ordered.every(row => entries.some(entry => entry.id === row.id)),
-        'cleanup retains only exact owned view and adapter receipts');
-      for (const {id} of ordered) {
+      // Later views only refer to earlier ones. The saved filters are
+      // inputs of those views and do not create extra functions.
+      for (const id of [...ownedViews].reverse()) {
         const result = await api(page, 'DELETE', '/api/entities/fn/' + id).catch(error => ({error: error.message}));
         if (result?.ok === false || result?.error || (result?.status >= 400 && result.status !== 404)) {
-          failed = true; console.log('FAIL: exact owned view/adapter cleanup failed');
+          failed = true; console.log('FAIL: exact owned view cleanup failed');
         }
       }
     } catch (_) { failed = true; console.log('FAIL: exact owned view cleanup ordering failed'); }

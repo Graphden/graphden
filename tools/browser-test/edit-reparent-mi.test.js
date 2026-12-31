@@ -1,22 +1,6 @@
-// Re-parent MI cascade e2e — remove one of a multi-inherited fn-def's
-// parents through the editor's `×` action on the MI cell.
-//
-// Coverage:
-//   • Seed a probe with `[:const, :add]` as parents (MI — the two
-//     base-fns introduce distinct slot names so the parent-set
-//     validator accepts it).
-//   • Navigate to probe. Verify the parent strip lists both names
-//     (sub-of: const, add) and at least one row carries an MI
-//     cell.
-//   • Open the row-actions on the `:add` MI cell (the more-actions
-//     trigger on its row) → click the `×` button.
-//   • Auto-accept confirm() → backend PUT lands → page re-fetches.
-//   • Verify storage's probe.parent-ids no longer contains :add AND
-//     any bindings on :nums (an :add-introduced slot) are gone.
-//
-// Run from this directory:  node edit-reparent-mi.test.js
-// Exit code 0 = PASS, 1 = FAIL.
-
+// Remove one parent through the MI card action handler. Check the
+// resulting public input as well as the stored parent identities.
+const {readInput} = require('./structured-input-helpers');
 const {chromium} = require('playwright');
 const {assert, newContext, api, getEntities, deleteFnByName} =
   require('./edit-test-helpers');
@@ -45,10 +29,10 @@ async function cleanup(page) {
     // ===================================================================
     // Seed: probe with [:const, :add] parents.
     // ===================================================================
-    const ents = await getEntities(page); // full-dump: resolves two unrelated baselines (:const + :add), probe not yet created
-    const constFn = ents.fns.find((f) => f.name === 'const');
-    const addFn = ents.fns.find(
-      (f) => f.name === 'add' && (f['parent-ids'] || []).length === 0);
+    const base = async name => (await getEntities(page, name)).fns
+      .find(row => row.name === name && !row['parent-ids']?.length);
+    const constFn = await base('const');
+    const addFn = await base('add');
     assert(constFn && addFn, ':const + :add baselines resolved');
     await api(page, 'POST', '/api/entities/fn',
               'name=' + PROBE_FN + '&parent-ids='
@@ -64,7 +48,7 @@ async function cleanup(page) {
     // Phase A: navigate. Verify MI rendering — the parents strip lists
     // both names.
     // ===================================================================
-    await page.goto((process.env.GRAPHDEN_URL || 'http://localhost:9002')+'/#' + PROBE_FN);
+    await page.goto((process.env.GRAPHDEN_URL || 'http://localhost:9002')+'/#fn:' + probe.id);
     await page.waitForFunction(
       () => graphReady()
             && !!document.querySelector('button.more-actions-trigger')
@@ -109,9 +93,8 @@ async function cleanup(page) {
     // chain. The auto-accepted confirm() dialog still proves the user
     // surface is intact.
     // ===================================================================
-    // Trigger removal. removeParentInline calls confirm() (auto-
-    // accepted) then awaits the PUT cascade. We await the promise so
-    // any rejection surfaces here rather than racing the storage poll.
+    const initial = await readInput(page, probe.id);
+    assert(initial.fields.some(row => row.name === 'nums'), 'add contributes nums before removal');
     const cascadeResult = await page.evaluate(async ({addId, probeId}) => {
       const probeEnt = Array.from(graphData?.fns || [])
         .find((f) => f.id === probeId);
@@ -129,23 +112,7 @@ async function cleanup(page) {
            'removeParentInline returned without throwing: '
            + JSON.stringify(cascadeResult));
 
-    // Wait for storage to reflect the change (initGraph fires after
-    // the cascade completes successfully).
-    await page.waitForFunction(
-      async ({probeId, addId}) => {
-        const r = await window.authFetch('/api/graph/entities');
-        const body = await r.json();
-        const fn = body.fns.find((f) => f.id === probeId);
-        return fn && (fn['parent-ids'] || []).length === 1
-               && !fn['parent-ids'].includes(addId);
-      },
-      {probeId: probe.id, addId: addFn.id},
-      {timeout: 15000});
-
-    // ===================================================================
-    // Phase C: storage now reports parent-ids = [const] only.
-    // ===================================================================
-    const after = await api(page, 'GET', '/api/graph/entities');
+    const after = await getEntities(page, probe.id);
     const updatedProbe = after.fns.find((f) => f.id === probe.id);
     assert(updatedProbe['parent-ids'].length === 1,
            'probe.parent-ids reduced to 1 entry: '
@@ -156,16 +123,10 @@ async function cleanup(page) {
            ':const retained in parent-ids');
 
     // ===================================================================
-    // Phase D: any bindings on slots that ONLY :add introduced are
-    // cleaned up. Probe had no bindings at create, so the assertion is
-    // simply "no orphan rows on :add-only slots". Equivalent: probe's
-    // binding count is 0 (no bindings made anywhere).
-    // ===================================================================
-    const probeBindings = (after.bindings || [])
-      .filter((b) => b['fn-id'] === probe.id);
-    assert(probeBindings.length === 0,
-           'no orphan bindings after cascade: '
-           + probeBindings.length);
+    const input = await readInput(page, probe.id);
+    assert(!input.fields.some(row => row.name === 'nums'), 'removed parent no longer contributes nums');
+    assert(input.fields.some(row => row.name === 'value'), 'retained parent still contributes value');
+    assert(input.occupied.length === 0, 'no orphan inputs after cascade');
 
     console.log('✓ MI re-parent verified — cascade / parent dropped / bindings clean');
   } catch (e) {

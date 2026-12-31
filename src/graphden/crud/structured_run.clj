@@ -526,6 +526,20 @@
   true)
 
 
+(defn- check-package-template!
+  "Extending a declaration emits no result. A Vault input can taint an
+   otherwise ordinary native return. Check the original result contract
+   only for that exact propagation. The execution signature stays marked."
+  [{:keys [signature signature-source configured-contract]}]
+  (let [native (:root-entry signature-source)
+        propagated? (and (some? (:return native))
+                         (= [:secret (:return native)] (:return signature))
+                         (some (fn [{:keys [name type]}]
+                                 (= [:secret :text] type (get-in native [:args name]) (get-in signature [:args name])))
+                               (:fields configured-contract)))]
+    (check-template! (cond-> signature propagated? (assoc :return (:return native))) configured-contract)))
+
+
 (defn authorable-package-root?
   "Check an unconfigured package declaration before allowing a child to fill it."
   [ctx frozen root]
@@ -533,10 +547,10 @@
     (when-let [guard (:execute-guard ctx)] (guard ctx root))
     (when-not (some #(= root (:fn-id %)) (vals (:bindings frozen)))
       (let [{:keys [analysis]} (compile/analyze-stored frozen root (trusted-roots ctx frozen))
-            {:keys [signature configured-contract]} (get-in analysis [:scopes []])]
+            scope (get-in analysis [:scopes []])]
         (when (and (= :checked (:status analysis)) (= 1 (count (:scopes analysis)))
                    (empty? (:dependencies analysis)))
-          (input/call-with-types frozen #(check-template! signature configured-contract)))))
+          (input/call-with-types frozen #(check-package-template! scope)))))
     (catch clojure.lang.ExceptionInfo error (rejection error) nil)))
 
 

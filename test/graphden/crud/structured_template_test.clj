@@ -89,3 +89,16 @@
     (is (thrown? clojure.lang.ExceptionInfo (check '[:list r] #{:network})))
     (is (thrown? clojure.lang.ExceptionInfo (check '[:secret r] #{})))
     (is (thrown? clojure.lang.ExceptionInfo (#'run/check-input-contract! '[:list r])))))
+
+
+(deftest extending-a-vault-template-does-not-publish-its-marked-result
+  (let [args {:credential [:secret :text]}
+        scope {:signature {:args args :return [:secret :int] :effects #{:network} :execution #{:jvm-server}}
+               :signature-source {:root-entry {:args args :return :int}}
+               :configured-contract {:type args :fields [{:name :credential :type [:secret :text]}]}}
+        check #'run/check-package-template!]
+    (is (check scope))
+    (is (thrown? clojure.lang.ExceptionInfo (check (assoc-in scope [:signature-source :root-entry :return] :text))))
+    (is (thrown? clojure.lang.ExceptionInfo (check (assoc-in scope [:signature-source :root-entry :args] {}))))
+    (is (thrown? clojure.lang.ExceptionInfo (check (assoc-in scope [:signature :return] [:secret :text]))))
+    (is (thrown? clojure.lang.ExceptionInfo (#'run/check-input-contract! (get-in scope [:signature :return]))))))

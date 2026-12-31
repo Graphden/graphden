@@ -377,7 +377,7 @@ function makeEffectsRow(currentEff) {
 
 // Native authoring controls edit the type AST. Every submitted proposal is
 // checked by the server and becomes a binding-local immutable contract.
-function makeExecutionRow(current) {
+function makeExecutionRow(current, location) {
   const raw = current ?? 'unknown';
   const finite = Array.isArray(raw) && raw[0] !== 'execution-var' ? raw : null;
   const choices = [
@@ -392,11 +392,11 @@ function makeExecutionRow(current) {
   const wrap = document.createElement('label');
   wrap.className = 'type-explainer-tighten-row';
   const title = document.createElement('span');
-  title.textContent = 'Execution';
+  title.textContent = location || 'Execution';
   wrap.appendChild(title);
   const select = document.createElement('select');
   select.className = 'arg-value-edit-input type-execution-select';
-  select.setAttribute('aria-label', 'Execution profile');
+  select.setAttribute('aria-label', location ? 'Execution profile for ' + location : 'Execution profile');
   if (initial === 'current') choices.unshift(['current', formatExecutionConstraint(raw), raw]);
   for (const [key, label, value] of choices) {
     const option = document.createElement('option');
@@ -411,6 +411,69 @@ function makeExecutionRow(current) {
   wrap.appendChild(select);
   return {el: wrap, select, changed: () => select.value !== initial,
     value: () => choices.find(choice => choice[0] === select.value)?.[2] ?? raw};
+}
+
+// A structured policy saves the whole wire type. Walk only type positions:
+// refinement predicates and variant tags can themselves contain literal arrays.
+// Short display variable names must never leak into a submitted contract.
+function inputExecutionControls(host, picker, wire, display, local) {
+  // Only these roots always have a storage identity for a callable
+  // constraint. Keep every other root on the named type picker.
+  if (!Array.isArray(wire) || !['fn', 'map', 'list', 'set'].includes(wire[0])) return () => null;
+  const controls = [];
+  function visit(node, path, labels) {
+    if (!node || typeof node !== 'object') return;
+    const child = (key, label) => visit(node[key], [...path, key], [...labels, label]);
+    if (!Array.isArray(node)) {
+      for (const key of Object.keys(node)) child(key, key);
+      return;
+    }
+    const kind = node[0];
+    if (kind === 'fn') {
+      const shown = path.reduce((current, key) => current?.[key], display);
+      const row = makeExecutionRow(shown?.[4] ?? node[4], labels.join(' → '));
+      controls.push({row, node, path});
+      child(1, 'Argument');
+      child(2, 'Return');
+    } else if (kind === 'map') {
+      child(1, 'Map key');
+      child(2, 'Map value');
+    } else if (kind === 'variant') {
+      for (let i = 2; i < node.length; i += 2) child(i, 'Variant ' + node[i - 1]);
+    } else if (kind === 'tuple' || kind === 'union') {
+      for (let i = 1; i < node.length; i++) child(i, (kind === 'tuple' ? 'Item ' : 'Branch ') + i);
+    } else if (kind === 'refine' || node.length === 2) {
+      child(1, kind === 'refine' ? 'Base' : 'Element');
+    }
+  }
+  visit(wire, [], []);
+  if (!controls.length) return () => null;
+  const note = document.createElement('p');
+  note.textContent = local ? 'Changes apply only to this function.'
+    : 'Changing a profile creates a local constraint. Parent functions stay unchanged.';
+  host.appendChild(note);
+  for (const {row} of controls) {
+    host.appendChild(row.el);
+    row.select.addEventListener('change', () => {
+      picker.disabled = controls.some(control => control.row.changed());
+    });
+  }
+  picker.addEventListener('change', () => {
+    for (const {row} of controls) row.select.disabled = !!picker.value;
+  });
+  return () => {
+    let result = wire;
+    // Parents precede children so a nested edit survives a simultaneous
+    // change to the containing function's own execution requirement.
+    for (const {row, node, path} of controls) {
+      if (!row.changed()) continue;
+      const next = node.slice();
+      next[3] ??= 'any';
+      next[4] = row.value();
+      result = replaceContractType(result, path, next);
+    }
+    return result === wire ? null : result;
+  };
 }
 
 function makeExecutionReadOnly(raw, reason) {

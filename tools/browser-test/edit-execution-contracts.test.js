@@ -3,9 +3,9 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const {chromium} = require('playwright');
-const {assert, newContext, api, BASE, AUTH, waitForServerHealthy} = require('./edit-test-helpers');
+const {assert, newContext, BASE, AUTH, waitForServerHealthy} = require('./edit-test-helpers');
 const {captureFixtureNamespaces, cleanupGraphFixture} = require('./ui-graph-fixture-cleanup');
-const {renameArgViaEdgeLabel} = require('./tutorial-tour-helpers');
+const {openInputs, submitInputDialog} = require('./structured-input-helpers');
 const run = process.pid + '-' + Date.now().toString(36);
 const branch = 'execution-editor-' + run;
 const namespace = 'user.execution_contract_' + run.replaceAll('-', '_');
@@ -14,53 +14,117 @@ const names = Object.fromEntries(['wrapper', 'browser-child', 'server-child', 'p
 
 async function goto(page, name) {
   await page.goto(BASE + '/?branch=' + branch + '#' + namespace + '.' + names[name]);
-  await page.waitForFunction(expected => graphReady() && !graph.animating
-    && lookups.fnMap.get(selectedFnId)?.name === expected, names[name], {timeout: 60000});
-  await page.waitForSelector('.edge-label-overlay', {timeout: 30000});
-  // Ranking starts after the initial root export. Loading lifetime is covered
-  // separately with a held response; canvas readiness alone does not prove it.
-  await page.waitForFunction(() => window.gdFnPickerGraph?.ready
-    && window.gdEditorRoot?.componentNow('fn-picker'));
+  await page.waitForFunction(expected => graphReady() && !graph.animating && window.gdGraphEditsReady()
+    && lookups.fnMap.get(selectedFnId)?.name === expected
+    && window.gdStructuredInputFor(selectedFnId)?.status === 'available', names[name], {timeout: 60000});
+  const owner = await page.evaluate(() => selectedFnId);
+  await openInputs(page, owner);
+  return owner;
 }
-async function expandMapValue(page, argName) {
-  const chip = page.locator('.edge-label-overlay[data-arg-name="' + argName + '"] .arg-type-chip').first();
-  await chip.waitFor({timeout: 30000});
-  if (await chip.getAttribute('aria-expanded') !== 'true') await chip.click();
-  const panel = page.locator('.type-inline-host:visible');
-  await panel.waitFor();
-  const values = panel.locator('.type-inline-row').filter({has: page.locator('.type-inline-label', {hasText: /^value$/})}).first();
-  const valueChip = values.locator(':scope > .arg-type-chip');
-  if (await valueChip.getAttribute('aria-expanded') !== 'true') await valueChip.click();
+
+const inputs = page => page.locator('.type-inline-host[data-structured-inputs]:visible');
+const action = (page, label) => inputs(page).getByRole('button', {name: label, exact: true});
+const dialog = (page, label) => page.getByRole('dialog', {name: label, exact: true});
+const profile = panel => panel.getByRole('combobox', {name: 'Execution profile for Map value', exact: true});
+
+async function constraints(page, name) {
+  await action(page, 'Constraints ' + name).press('Enter');
+  const panel = dialog(page, 'Constraints for ' + name);
+  await profile(panel).waitFor();
   return panel;
 }
 
 async function entry(page) {
   return page.evaluate(() => richTypeEntryOf(lookups.fnMap.get(selectedFnId)));
 }
-async function withGraphRefresh(page, action) {
-  await page.evaluate(() => {
-    window.__executionGraphRefresh = new Promise((resolve, reject) => {
-      const timer = setTimeout(() => reject(new Error('Graph refresh did not finish after the edit')), 60000);
-      window.addEventListener('gd-graph-changed', () => { clearTimeout(timer); resolve(); }, {once: true});
-    });
-  });
-  await action();
-  await page.evaluate(() => window.__executionGraphRefresh);
+
+async function rename(page, owner) {
+  await action(page, 'Rename handlers').press('Enter');
+  const panel = dialog(page, 'Rename handlers');
+  await panel.getByRole('textbox', {name: 'New name for handlers'}).fill('events');
+  const {command} = await submitInputDialog(page, panel, 'Rename', owner, 'rename');
+  assert(command.path.join('.') === 'handlers' && command['new-name'] === 'events', 'renamed the public input');
+  await page.waitForFunction(id => window.gdGraphEditsReady()
+    && window.gdStructuredInputFor(id)?.fields.some(field => field.name === 'events'), owner);
+  await openInputs(page, owner);
+}
+
+async function saveBrowserProfile(page, owner) {
+  const panel = await constraints(page, 'events');
+  await profile(panel).selectOption('browser');
+  const stale = await action(page, 'Constraints events').elementHandle();
+  let release;
+  const gate = new Promise(resolve => { release = resolve; });
+  await page.route('**/api/types', async route => { await gate; await route.continue(); }, {times: 1});
+  try {
+    const {command, receipt} = await submitInputDialog(page, panel, 'Save', owner, 'configure');
+    assert(command.path.join('.') === 'events', 'saved the renamed input');
+    const callback = command.policy.type[2];
+    assert(JSON.stringify(callback[4]) === JSON.stringify(['browser-main']), 'map values require Browser');
+    assert(Array.isArray(callback[3]) && !callback[3].length, 'pure effect ceiling survived execution edit');
+    assert(receipt.policy?.['type-override-fn-id'], 'apply returns a persisted type identity for undo');
+
+    // The old action lives outside the canvas. A held type refresh must
+    // retire it, even after the structured subtree itself has arrived.
+    await page.waitForFunction(id => !window.gdGraphEditsReady()
+      && window.gdStructuredInputFor(id)?.status === 'available', owner);
+    assert(await stale.evaluate(el => !el.isConnected || !!el.closest('[inert]') || el.disabled),
+      'refresh removes stale constraint action from keyboard focus');
+    await stale.evaluate(el => el.dispatchEvent(new MouseEvent('click', {bubbles: true})));
+    assert(await panel.count() === 0, 'retired control cannot reopen an editable panel');
+    await page.evaluate(() => renderGraph(true));
+    const disclosure = page.locator('.structured-input-strip button');
+    await disclosure.waitFor();
+    assert(await disclosure.evaluate(el => !!el.closest('[inert]')), 'repaint remains fenced during the held type refresh');
+    await disclosure.dispatchEvent('click');
+    const repainted = inputs(page).locator('button[aria-label="Constraints events"]');
+    if (await repainted.count()) {
+      assert(await repainted.isDisabled(), 'intermediate constraint is disabled');
+      await repainted.dispatchEvent('click');
+    }
+    assert(await panel.count() === 0, 'repaint cannot make stale types editable');
+  } finally {
+    release();
+    await stale.dispose();
+  }
+  await page.waitForFunction(id => {
+    if (!window.gdGraphEditsReady()) return false;
+    const e = richTypeEntryOf(lookups.fnMap.get(id));
+    return e?.args?.handler?.[4]?.includes('browser-main') && e?.args?.events?.[0] === 'map';
+  }, owner, {timeout: 60000});
+  await openInputs(page, owner);
+  const fresh = action(page, 'Constraints events');
+  await fresh.focus();
+  assert(await fresh.evaluate(el => document.activeElement === el), 'fresh constraint is keyboard accessible');
+  const reopened = await constraints(page, 'events');
+  assert(await profile(reopened).inputValue() === 'browser', 'saved local constraint reopens with its Browser profile');
+  await page.keyboard.press('Escape');
+  await reopened.waitFor({state: 'detached'});
+}
+
+async function openPicker(page, runtime) {
   await page.waitForFunction(() => window.gdFnPickerGraph?.ready
     && window.gdEditorRoot?.componentNow('fn-picker'), null, {timeout: 60000});
+  await action(page, 'Bind handler').press('Enter');
+  const ranked = page.waitForResponse(response => new URL(response.url()).pathname === '/api/types/candidates'
+    && response.request().method() === 'POST');
+  await dialog(page, 'Bind handler').getByRole('button', {name: 'Choose function'}).click();
+  const response = await ranked;
+  assert(response.ok() && response.request().postDataJSON().expected[4].includes(runtime),
+    'picker checks candidates against the specialized callback type');
+  await page.locator('.fn-picker-list[data-loaded="true"]').waitFor();
 }
-async function openPicker(page, owner) {
-  await page.keyboard.press('Escape');
-  await page.keyboard.press('Escape');
-  const binder = page.locator('.placeholder-binder[data-fn-name="' + names[owner] + '"][data-arg-name="handler"]');
-  await binder.waitFor({timeout: 30000});
-  await binder.click();
-  const choose = page.getByRole('button', {name: 'Bind fn-ref', exact: true});
-  const picker = page.locator('.fn-picker-popover');
-  await Promise.race([choose.waitFor({timeout: 15000}), picker.waitFor({timeout: 15000})]);
-  if (await choose.isVisible()) await choose.click();
-  await picker.waitFor();
+
+async function bindCallback(page, owner) {
+  const choice = await candidate(page, 'pure-callback', true);
+  await choice.click();
+  await page.locator('.fn-picker-popover').waitFor({state: 'hidden'});
+  const {command} = await submitInputDialog(page, dialog(page, 'Bind handler'), 'Bind', owner, 'bind');
+  assert(command.path.join('.') === 'handler' && command['ref-fn-id'], 'bound the selected compatible callback');
+  await page.waitForFunction(id => window.gdGraphEditsReady()
+    && window.gdStructuredInputFor(id)?.occupied?.some(field => field.path.join('.') === 'handler'), owner);
 }
+
 async function candidate(page, name, compatible) {
   await page.locator('.fn-picker-popover input').fill(names[name]);
   const row = page.locator('.fn-picker-popover .fn-picker-row-' + (compatible ? 'compat' : 'incompat')
@@ -76,7 +140,7 @@ async function candidate(page, name, compatible) {
     window.__executionRootEvents = [];
     for (const name of ['gd-editor-root-changing', 'gd-editor-root-ready', 'gd-editor-root-error',
       'gd-auth-changed', 'gd-graph-changed']) {
-      window.addEventListener(name, () => window.__executionRootEvents.push([name, Math.round(performance.now())]));
+      window.addEventListener(name, event => window.__executionRootEvents.push([name, Math.round(performance.now()), event.detail?.message]));
     }
   });
   const errors = [];
@@ -93,7 +157,7 @@ async function candidate(page, name, compatible) {
     console.log('execution HTTP422', url.pathname + url.search, body.slice(0, 1200));
   });
   page.on('dialog', dialog => dialog.accept());
-  let prepared, baseline, releaseTypeRefresh;
+  let prepared, baseline;
   try {
     baseline = await captureFixtureNamespaces(page);
     let source = fs.readFileSync(path.join(__dirname, '../../test/fixtures/platform/execution_editor.edn'), 'utf8')
@@ -109,65 +173,18 @@ async function candidate(page, name, compatible) {
     const receipt = await imported.json();
     assert(receipt.ok !== false && receipt.status !== 'failed', 'fixture import accepted');
     prepared = {branch, namespace};
-    await goto(page, 'browser-child');
-    const inherited = await expandMapValue(page, 'handlers');
-    assert(await inherited.getByRole('combobox', {name: 'Execution profile', exact: true}).count() === 0,
-      'inherited constraint is read-only until a local override exists');
-    assert((await inherited.innerText()).includes('Inherited constraint'), 'inherited control explains its read-only state');
+    const browserChild = await goto(page, 'browser-child');
+    const inherited = await constraints(page, 'handlers');
+    assert(await profile(inherited).inputValue() === 'current', 'inherited variable is still generic');
+    assert((await inherited.innerText()).includes('Parent functions stay unchanged'),
+      'the editor explains that specializing an inherited constraint is local');
     await page.keyboard.press('Escape');
-    await withGraphRefresh(page, () => renameArgViaEdgeLabel(page, 'handlers', 'events'));
-    const panel = await expandMapValue(page, 'events');
-    const execution = panel.getByRole('combobox', {name: 'Execution profile', exact: true});
-    await execution.waitFor();
-    await execution.selectOption('browser');
-    const typeRefresh = new Promise(resolve => { releaseTypeRefresh = resolve; });
-    await page.route(BASE + '/api/types', async route => {
-      await typeRefresh;
-      await route.continue();
-    }, {times: 1});
-    const saved = page.waitForResponse(response => response.request().method() === 'POST'
-      && response.url().includes('/tighten-fn-effects'));
-    await panel.getByRole('button', {name: 'Tighten', exact: true}).click();
-    const savedResponse = await saved;
-    assert(savedResponse.ok(), 'map value execution requirement saved through production control');
-    const proposal = savedResponse.request().postDataJSON();
-    assert(JSON.stringify(proposal.type[2][4]) === JSON.stringify(['browser-main']), 'submitted map values require Browser');
-    assert(Array.isArray(proposal.type[2][3]) && proposal.type[2][3].length === 0, 'pure effect ceiling survived execution edit');
-    await page.waitForFunction(() => document.querySelector(
-      '.edge-label-overlay[data-arg-name="events"] .arg-type-chip')?.getAttribute('aria-disabled') === 'true');
-    const staleChip = page.locator('.edge-label-overlay[data-arg-name="events"] .arg-type-chip');
-    assert(await staleChip.getAttribute('tabindex') === '-1', 'refresh removes the stale type action from keyboard focus');
-    await staleChip.dispatchEvent('click');
-    assert(await page.locator('.type-inline-host:visible').count() === 0,
-      'stale E chip cannot reopen an editable panel during the held type refresh');
-    await page.evaluate(async () => {
-      await ensureSubtreeFor(selectedFnId);
-      await renderGraph(true);
-    });
-    await page.waitForSelector('.edge-label-overlay[data-arg-name="events"] .arg-type-chip');
-    await page.locator('.edge-label-overlay[data-arg-name="events"] .arg-type-chip').dispatchEvent('click');
-    assert(await page.locator('.type-inline-host:visible').count() === 0,
-      'selection/repaint cannot make stale rich types editable while /api/types is held');
-    releaseTypeRefresh(); releaseTypeRefresh = null;
-    await page.waitForFunction(() => {
-      const e = richTypeEntryOf(lookups.fnMap.get(selectedFnId));
-      return e?.args?.handler?.[4]?.includes('browser-main') && e?.args?.events?.[0] === 'map';
-    }, null, {timeout: 60000});
+    await inherited.waitFor({state: 'detached'});
+    await rename(page, browserChild);
+    await saveBrowserProfile(page, browserChild);
     const browserEntry = await entry(page);
     assert(browserEntry.args.handler[4].includes('browser-main'), 'map pin specializes sibling callback expectation');
-    await page.waitForFunction(() => {
-      const chip = document.querySelector('.edge-label-overlay[data-arg-name="events"] .arg-type-chip');
-      return chip?.title.includes('Browser') && chip.getAttribute('aria-disabled') !== 'true';
-    }, null, {timeout: 60000});
-    const freshChip = page.locator('.edge-label-overlay[data-arg-name="events"] .arg-type-chip');
-    assert(await freshChip.getAttribute('tabindex') === '0', 'coherent Browser action returns to keyboard focus');
-    await freshChip.focus();
-    if (await freshChip.getAttribute('aria-expanded') !== 'true') await freshChip.press('Enter');
-    assert(await freshChip.getAttribute('aria-expanded') === 'true', 'Enter opens the fresh Browser contract');
-    const reopened = await expandMapValue(page, 'events');
-    assert(await reopened.getByRole('combobox', {name: 'Execution profile', exact: true}).inputValue() === 'browser',
-      'saved anonymous override reopens with its exact Browser contract');
-    await openPicker(page, 'browser-child');
+    await openPicker(page, 'browser-main');
     const rejected = await candidate(page, 'server-callback', false);
     await rejected.click();
     const mismatch = page.locator('.mismatch-explainer.visible');
@@ -175,19 +192,15 @@ async function candidate(page, name, compatible) {
     const reason = await mismatch.innerText();
     assert(/Browser/.test(reason) && /JVM/.test(reason), 'server-only callback rejection explains the two execution profiles');
     await page.screenshot({path: '/tmp/graphden-a3-execution-refusal.png', fullPage: true});
-    await openPicker(page, 'browser-child');
-    await withGraphRefresh(page, async () => {
-      await (await candidate(page, 'pure-callback', true)).click();
-      await page.locator('.fn-picker-popover').waitFor({state: 'hidden', timeout: 30000});
-    });
-    await goto(page, 'server-child');
+    await mismatch.locator('[data-explainer-close]').click();
+    await bindCallback(page, browserChild);
+    const serverChild = await goto(page, 'server-child');
     const serverEntry = await entry(page);
     assert(serverEntry.args.handler[4].includes('jvm-server') && !serverEntry.args.handler[4].includes('browser-main'),
       'neighboring descendant retains JVM requirement');
-    await openPicker(page, 'server-child');
+    await openPicker(page, 'jvm-server');
     await candidate(page, 'server-callback', true);
-    await (await candidate(page, 'pure-callback', true)).click();
-    await page.locator('.fn-picker-popover').waitFor({state: 'hidden', timeout: 30000});
+    await bindCallback(page, serverChild);
     await goto(page, 'wrapper');
     const root = await entry(page);
     assert(root.args.handlers[2][4][0] === 'execution-var', 'shared root retains generic execution variable');
@@ -197,19 +210,10 @@ async function candidate(page, name, compatible) {
   } catch (error) {
     const snapshot = await page.evaluate(() => {
       const row = lookups.fnMap.get(selectedFnId);
-      const args = [...document.querySelectorAll('.edge-label-overlay')].map(overlay => {
-        const edge = graph.edges.get(overlay.dataset.edgeId);
-        const data = typeof edge?.data === 'function' ? edge.data() : edge?.data;
-        return data && argRowFromNode(data);
-      }).filter(Boolean);
+      const input = window.gdStructuredInputFor(selectedFnId);
       return {url: location.href, rootEvents: window.__executionRootEvents,
         selected: {id: row?.id, name: row?.name},
-        rich: richTypeEntryOf(row),
-        args: args.map(arg => ({name: arg.name, slot: lookups.slotMap.get(arg['slot-id']),
-          binding: arg['binding-id'], expected: expectedSlotType(arg)})),
-        chips: [...document.querySelectorAll('.edge-label-overlay .arg-type-chip')].map(chip => ({
-          arg: chip.closest('.edge-label-overlay')?.dataset.argName, className: chip.className,
-          title: chip.title, expanded: chip.getAttribute('aria-expanded'), text: chip.textContent})),
+        rich: richTypeEntryOf(row), status: input?.status, fields: input?.fields, policies: input?.policies,
         panels: [...document.querySelectorAll('.type-inline-host')].map(panel => ({display: panel.style.display,
           text: panel.textContent.slice(0, 800)})),
         picker: [...document.querySelectorAll('.fn-picker-row')].map(row => ({className: row.className, name: row.dataset.fnName})),
@@ -222,7 +226,6 @@ async function candidate(page, name, compatible) {
     await page.screenshot({path: '/tmp/graphden-a3-execution-panel-failure.png', fullPage: true}).catch(() => {});
     throw error;
   } finally {
-    releaseTypeRefresh?.();
     try { if (prepared) await cleanupGraphFixture(page, prepared, baseline); }
     finally { await browser.close(); }
   }

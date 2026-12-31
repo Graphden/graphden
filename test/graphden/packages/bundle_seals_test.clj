@@ -4,11 +4,15 @@
     [clojure.edn :as edn]
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.auth.provider :as auth]
+    [graphden.crud.structured-input :as structured]
     [graphden.crud.structured-input-change :as change]
+    [graphden.crud.structured-input-metadata :as metadata]
+    [graphden.crud.type-check :as type-check]
     [graphden.input.authoring-principal :as principal]
     [graphden.packages.sync :as pkg-sync]
     [graphden.storage.protocol.core :as sp]
-    [graphden.test-infra.golden-app :as ga]))
+    [graphden.test-infra.golden-app :as ga]
+    [graphden.types.check :as check]))
 
 
 (use-fixtures :once (ga/fixture (ns-name *ns*)))
@@ -72,13 +76,6 @@
     (is (every? fn-named [:bs-seed :bs-more]))))
 
 
-(deftest callback-map-and-sibling-execution-contracts-import-together
-  (let [definitions (:fns (edn/read-string (slurp "test/fixtures/platform/execution_editor.edn")))]
-    (is (seq (apply sync! definitions)))
-    (doseq [{:keys [name]} definitions]
-      (is (uuid? (:input-type-fn-id (fn-named name))) (str name)))))
-
-
 (deftest a-copy-reuses-an-installed-anonymous-domain
   (let [definition {:namespace "seals.t" :name :nullable-copy :parent :core.logic/coalesce :input-format 2
                     :input {:value {:type :any :description "Primary value, used when truthy; independent of the fallback's type." :required true}
@@ -109,3 +106,47 @@
           (is (= (:id row) (:binding-id result)))
           (is (thrown? clojure.lang.ExceptionInfo (change/preview ctx :edit (assoc command :value 42))))
           (is (= "replacement" (:value (sp/read-entity storage :input-binding (:id row))))))))))
+
+
+(defn- submit-metadata!
+  [ctx action command]
+  (let [approval (metadata/preview ctx action command)]
+    (metadata/apply! ctx action (assoc command :expected-state (:expected-state approval)))))
+
+
+(deftest local-callback-map-constraint-specializes-only-its-sibling
+  (let [definitions (:fns (edn/read-string (slurp "test/fixtures/platform/execution_editor.edn")))
+        _ (is (seq (apply sync! definitions)))
+        token (str (random-uuid))
+        ctx (assoc (:ctx ga/*bootstrap*) :auth-provider (auth/single-token-provider token))
+        storage (:storage ctx)
+        owner (:id (fn-named :browser-child))
+        display (fn [id] (:input (structured/read-subtree-input storage id ctx true)))
+        command {:fn-id owner :path ["events"] :previous {}
+                 :policy {:type ["map" "keyword" ["fn" {:item "text"} "int" [] ["browser-main"]]]}}]
+    (doseq [{:keys [name]} definitions]
+      (is (uuid? (:input-type-fn-id (fn-named name))) (str name)))
+    (principal/with-standalone-request
+      ctx {:headers {"authorization" (str "Bearer " token)}}
+      (fn []
+        (doseq [[label profiles] [[:server-callback #{:jvm-server}]
+                                  [:pure-callback #{:browser-main :jvm-server}]]]
+          (is (type-check/record-input-signature! ctx (:id (fn-named label)) nil))
+          (is (= profiles (get (check/assemble-fn-type label) 4))))
+        (let [initial (display owner)]
+          (is (some #(= [:handlers] (:rename-path %)) (:fields initial)) (pr-str initial)))
+        (is (:committed (submit-metadata! ctx :rename {:fn-id owner :path ["handlers"] :new-name "events"})))
+        (let [saved (submit-metadata! ctx :configure command)
+              updated (display owner)
+              callback (fn [view] (some #(when (= :handler (:name %)) (:type %)) (:fields view)))]
+          (is (uuid? (get-in saved [:policy :type-override-fn-id])))
+          (is (= #{:browser-main} (get (callback updated) 4)) (pr-str updated))
+          (is (= #{:jvm-server} (get (callback (display (:id (fn-named :server-child)))) 4)))
+          (is (= :execution-var (first (get (callback (display (:id (fn-named :wrapper)))) 4))))
+          (let [switch (-> command
+                           (assoc :previous (:policy saved))
+                           (assoc-in [:policy :type 2 4] ["jvm-server"]))
+                switched (submit-metadata! ctx :configure switch)]
+            (is (= #{:jvm-server} (get (callback (display owner)) 4)))
+            (is (:committed (submit-metadata! ctx :configure (assoc command :previous (:policy switched) :policy {}))))
+            (is (= :execution-var (first (get (callback (display owner)) 4))))))))))

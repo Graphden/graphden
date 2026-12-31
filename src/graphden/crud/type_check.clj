@@ -681,14 +681,15 @@
             owner (get-in frozen [:fns id])
             trusted (implementations/boot-native-roots base-fns frozen)
             {:keys [analysis]} (input-compile/analyze-stored frozen id trusted)
-            {:keys [return effects]} (get-in analysis [:scopes [] :signature])
+            {:keys [return effects] :as signature} (get-in analysis [:scopes [] :signature])
             fields (get-in analysis [:public-input :root :fields])
             paths (or namespace-paths (delay (ns-path/path-map (sp/query-entities snapshot :ns {}))))]
         (when-not (and (= :checked (:status analysis)) return (set? effects) (vector? fields))
           (throw (ex-info "Incomplete structured signature" {:type :types/check-failed})))
         (registry-core/record-rich-types-raw!
           id (keyword name)
-          (cond-> {:args (into {} (map (juxt :name :type)) fields) :return return :effects effects}
+          (cond-> (assoc (select-keys signature [:return :effects :execution :call-time-effects])
+                         :args (into {} (map (juxt :name :type)) fields))
             (:namespace-id owner) (assoc :namespace (get @paths (:namespace-id owner)))
             (:branch-local? owner) (assoc :branch-local? true)))
         true))))

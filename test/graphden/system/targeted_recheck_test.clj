@@ -192,7 +192,7 @@
                   (fn [_ _ _]
                     {:analysis {:status @status
                                 :scopes {[] {:signature {:args {:value :int :default :text}
-                                                         :return :int :effects #{:time}}}}
+                                                         :return :int :effects #{:time} :execution #{:jvm-server}}}}
                                 :public-input {:root {:fields [{:name :default :type :text}]}}}})
                   registry/record-rich-types-raw! (fn [& args] (swap! calls conj (vec args)))]
       (is (nil? (record! parent)))
@@ -204,7 +204,7 @@
       (is (true? (record! child)))
       (reset! status :rejected)
       (is (thrown? clojure.lang.ExceptionInfo (record! child)))
-      (is (= [[child :local {:namespace "test.space" :args {:default :text} :return :int :effects #{:time}}]]
+      (is (= [[child :local {:namespace "test.space" :args {:default :text} :return :int :effects #{:time} :execution #{:jvm-server}}]]
              @calls)))))
 
 

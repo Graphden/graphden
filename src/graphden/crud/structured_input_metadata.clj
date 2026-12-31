@@ -5,14 +5,19 @@
     [graphden.crud.structured-input :as structured]
     [graphden.crud.structured-input-bind :as bind]
     [graphden.crud.structured-run :as run]
+    [graphden.crud.types-api :as types-api]
     [graphden.input.access :as access]
     [graphden.input.context :as context]
+    [graphden.input.descriptor :as descriptor]
     [graphden.input.read-view :as read-view]
     [graphden.input.rows :as rows]
     [graphden.input.storage :as input-storage]
+    [graphden.packages.records.types :as records]
     [graphden.storage.graph-writer :as writer]
     [graphden.storage.protocol.core :as sp]
     [graphden.tenancy.context :as tenancy]
+    [graphden.types.core :as types]
+    [graphden.types.expansion :as expansion]
     [graphden.util.abort-shield :as shield]
     [graphden.versioning.storage.core :as vs]))
 
@@ -36,6 +41,16 @@
     data))
 
 
+(defn- requested-policy
+  [data]
+  (if (and (map? data) (contains? data :type))
+    (do
+      (when (or (contains? data :type-override-fn-id) (not (vector? (:type data))))
+        (reject! :input/invalid-command "Supply a single type constraint"))
+      (assoc (normalize-policy (dissoc data :type)) :type (:type data)))
+    (normalize-policy data)))
+
+
 (defn- command
   [action apply? {:keys [fn-id path new-name expected-state] :as body}]
   (let [owner (if (string? fn-id) (parse-uuid fn-id) fn-id)
@@ -46,7 +61,7 @@
                    (or (not apply?) (string? expected-state)))
       (reject! :input/invalid-command "Supply the fields for this input change"))
     (cond-> (assoc body :action action :fn-id owner :path (bind/named-path path))
-      (= action :configure) (update :policy normalize-policy)
+      (= action :configure) (update :policy requested-policy)
       (= action :configure) (update :previous normalize-policy))))
 
 
@@ -96,6 +111,42 @@
               {:row row :operation (if existing :update :create) :path new-path})))))))
 
 
+(defn- callable-rows
+  [current wire]
+  (try
+    (let [proposed (types-api/json->type wire)
+          _ (expansion/assert-finite! proposed)
+          rows (when (and current (vector? proposed) (#{:fn :map :list :set} (first proposed))
+                          (types/well-formed? proposed) (types/type-any? types/fn-type? proposed)
+                          (types/subtype? proposed current)
+                          (not (types/contains-secret? proposed))
+                          (not (types/contains-hide-result-marker? proposed)))
+                 (mapv #(dissoc % :kind) (distinct (records/inline-fn-type-rows-from-form proposed))))
+          target (some #(when (= proposed (:constraint %)) (:id %)) rows)]
+      (when-not target (reject! :input/unproven-bind "Choose a narrower callable contract"))
+      [target rows])
+    (catch IllegalArgumentException _ (reject! :input/invalid-command "Invalid callable contract"))
+    (catch clojure.lang.ExceptionInfo _ (reject! :input/unproven-bind "Invalid callable contract"))))
+
+
+(defn- inline-policy
+  "Stage content-addressed types in the checked snapshot. Only apply may persist them."
+  [storage ctx current policy]
+  (let [[target rows] (callable-rows current (:type policy))
+        stored (sp/read-entities storage :fn (mapv :id rows))
+        authorize! (tenancy/browser-source-policy storage)
+        missing (filterv #(not (contains? stored (:id %))) rows)]
+    (doseq [{:keys [id anonymous-hash constraint]} rows
+            :let [existing (stored id)] :when existing]
+      (when-not (and (nil? (authorize! existing)) (= anonymous-hash (:anonymous-hash existing))
+                     (= constraint (:constraint existing)) (empty? (:parent-ids existing)) (nil? (:name existing)))
+        (reject! :input/unproven-bind "The callable constraint is unavailable")))
+    (doseq [row missing] (writer/assert-write-authorized! storage :fn row nil))
+    {:policy (assoc (dissoc policy :type) :type-override-fn-id target)
+     :missing missing
+     :snapshot (update ctx :fns into (map (juxt :id identity) rows))}))
+
+
 (defn- configure
   [exec-ctx ctx {:keys [fn-id path policy previous]}]
   (let [before (structured/edit-analysis exec-ctx ctx fn-id)
@@ -109,8 +160,15 @@
         (reject! :input/binding-conflict "This field has an embedded constraint"))
       (when-not (= current previous)
         (reject! :input/stale-version "Refresh the current field constraints"))
-      (when (= current policy) (reject! :input/no-change "The constraints did not change"))
-      (let [patch (merge {:required nil :terminal nil :type-override-fn-id nil} policy)
+      (let [inline (when (:type policy)
+                     ;; Replacing a local profile can select a different specialization
+                     ;; of the declaration. Check the full proposed graph below.
+                     (let [declared (get-in before [:scopes uses :declared-contract])]
+                       (inline-policy (:storage exec-ctx) ctx (:type (descriptor/find-node declared fields)) policy)))
+            policy (:policy inline policy)
+            ctx (:snapshot inline ctx)
+            _ (when (= current policy) (reject! :input/no-change "The constraints did not change"))
+            patch (merge {:required nil :terminal nil :type-override-fn-id nil} policy)
             row (merge (or existing {:id (random-uuid) :fn-id owner :scope-path uses :target-path fields
                                      :value-present false}) patch)
             operation (cond (empty? policy) :remove existing :update :else :create)
@@ -120,7 +178,8 @@
             after (proposal-analysis before exec-ctx proposed fn-id)]
         (when-not (= address (structured/rename-address proposed after path))
           (reject! :input/unproven-bind "The configured input cannot be verified"))
-        {:row (if (= operation :remove) existing row) :operation operation :path path :patch patch}))))
+        {:row (if (= operation :remove) existing row) :operation operation :path path :patch patch
+         :policy policy :missing (:missing inline)}))))
 
 
 (defn- plan
@@ -155,6 +214,8 @@
                   :update (sp/update-entity storage :input-binding id (or patch {:public-name (:public-name row)}))
                   :remove (binding [vs/*tombstone-delete?* true]
                             (sp/delete-entity storage :input-binding id))))]
+    (when (seq (:missing result))
+      (sp/create-entities storage :fn (:missing result)))
     (when-not (input-storage/binding-call storage :write fn-id id proof
                                           #(access/with-binding-write fn-id id write))
       (reject! :input/write-refused "The input was not changed"))
@@ -176,7 +237,8 @@
     (fn []
       (let [storage (request/require-storage ctx)
             {:keys [fn-id] :as edit-command} (command action true request)
-            {:keys [owner row path]}
+            {:keys [owner row path policy]}
             (bind/with-input-write storage #(apply-plan! ctx % edit-command))]
         (bind/publish! ctx storage owner
-                       {:ok true :committed true :action action :fn-id fn-id :binding-id (:id row) :path path})))))
+                       (cond-> {:ok true :committed true :action action :fn-id fn-id :binding-id (:id row) :path path}
+                         (= action :configure) (assoc :policy policy)))))))

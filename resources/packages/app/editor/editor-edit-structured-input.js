@@ -290,11 +290,12 @@ function structuredJsonDraft(node, type) {
 }
 
 // Structured input actions share the inline edit popover.
-function openInputPolicyPopover(anchorEl, {fnId, isCurrent}, {path, type, 'candidate-type': candidateType}) {
+function openInputPolicyPopover(anchorEl, {fnId, isCurrent}, field) {
+  const {path, type, 'candidate-type': candidateType} = field;
   const view = window.gdStructuredInputFor(fnId);
   const policy = view?.policies?.find(row => JSON.stringify(row.path) === JSON.stringify(path))?.policy || {};
   const boxes = {};
-  let picker;
+  let executionType;
   openInlineEditPopover({
     anchorEl, ariaLabel: 'Constraints for ' + path.join('.'),
     makeControl(host) {
@@ -303,26 +304,31 @@ function openInputPolicyPopover(anchorEl, {fnId, isCurrent}, {path, type, 'candi
         const box = document.createElement('input');
         box.type = 'checkbox';
         box.checked = policy[key] === true;
-        label.append(box, document.createTextNode(caption));
+        label.appendChild(box);
+        label.appendChild(document.createTextNode(caption));
         host.insertBefore(label, host.firstChild);
         boxes[key] = box;
       }
-      picker = document.createElement('select');
+      const picker = document.createElement('select');
       picker.setAttribute('aria-label', 'Input type constraint');
       picker.appendChild(new Option('Keep current type', ''));
       if (policy['type-override-fn-id']) picker.appendChild(new Option('Use declared type', ':reset'));
       host.insertBefore(picker, host.firstChild);
       if (type != null) loadCompatibleTypeOptions(picker, candidateType ?? type, {includePrimitives: true});
+      executionType = inputExecutionControls(host, picker, candidateType ?? type,
+        field['display-type'], !!policy['type-override-fn-id']);
       return picker;
     },
     async doSave(control, dialog) {
-      const current = () => isCurrent() && dialog.isConnected;
+      const current = () => isCurrent() && dialog.isConnected && window.gdGraphEditsReady?.() !== false;
       if (!current()) return {ok: false, error: 'Refresh the selected function.'};
       const patch = {};
       for (const [key, box] of Object.entries(boxes)) {
         if (box.checked !== !!policy[key]) patch[key] = box.checked;
       }
-      if (control.value === ':reset') patch['type-override-fn-id'] = '';
+      const contract = executionType();
+      if (contract) patch.type = contract;
+      else if (control.value === ':reset') patch['type-override-fn-id'] = '';
       else if (control.value) {
         const id = await resolveTypeFnIdByName(control.value);
         if (!id) return {ok: false, error: 'Select an unambiguous type.'};
@@ -505,7 +511,10 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
             expectedType,
             candidateType: field.candidateType,
             displayType: field.displayType,
-            waitForCompatibility: false, // Preview checks the chosen ref in the edited scope.
+            // Concrete callback profiles have a definitive checker verdict
+            // and an actionable mismatch. Scoped preview still gates writes.
+            waitForCompatibility: Array.isArray(expectedType) && expectedType[0] === 'fn'
+              && Array.isArray(expectedType[4]) && expectedType[4][0] !== 'execution-var',
             onPick(fn, candidate) {
               const picked = fn?.id ? {id: fn.id, name: candidate?.qualified || fn.name} : ref;
               reopen({text: literal, ref: picked, nullValue: previousNull, scalarDraft: previousScalar, format: previousFormat});

@@ -561,7 +561,10 @@ async function writeInputPolicy(arg, fields, path, undo, current) {
   const previous = arg.policy || {};
   const policy = {...previous};
   for (const [key, value] of Object.entries(fields)) {
-    if (key === 'type-override-fn-id' && value) policy[key] = value;
+    if (key === 'type' && value && typeof value === 'object') {
+      delete policy['type-override-fn-id'];
+      policy.type = value;
+    } else if (key === 'type-override-fn-id' && value) policy[key] = value;
     else if (['terminal', 'required'].includes(key) && (value === 'true' || value === true)) policy[key] = true;
     else if (['terminal', 'required', 'type-override-fn-id'].includes(key) && (value === '' || value === false)) delete policy[key];
     else return {ok: false, error: 'Unsupported input constraint.'};
@@ -569,11 +572,14 @@ async function writeInputPolicy(arg, fields, path, undo, current) {
   const command = {action: 'configure', 'fn-id': arg['fn-id'], path, previous, policy};
   const result = await submitStructuredCommand(command, null, current);
   if (result.committed) {
-    arg.policy = policy;
+    // A structural proposal is interned on apply. Undo must compare the
+    // persisted policy, including the returned type identity.
+    const committed = result.policy ?? policy;
+    arg.policy = committed;
     if (undo && typeof gdUndoRecord === 'function') gdUndoRecord({
       label: 'Configured ' + path.join('.'),
       async undo() {
-        const restored = await submitStructuredCommand({...command, policy: previous, previous: policy});
+        const restored = await submitStructuredCommand({...command, policy: previous, previous: committed});
         if (restored.ok) await loadGraphData();
         return restored;
       }

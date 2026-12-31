@@ -45,28 +45,80 @@ async function checkRefreshFence() {
   assert.equal(opened, 1);
 }
 
-function checkConstraintTypes() {
-  const document = {
-    createElement: () => ({append() {}, appendChild() {}, insertBefore() {}, setAttribute() {}}),
-    createTextNode: text => text,
-  };
-  let selected;
+async function checkConstraintTypes() {
+  const {createDocument} = require('./mini-dom');
+  const document = createDocument();
+  const previous = {required: true, 'type-override-fn-id': 'before'};
+  const persisted = {required: true, 'type-override-fn-id': 'after'};
+  const inputPath = ['nested', 'callback'];
+  const commands = [];
+  let selected, undo;
   const ctx = vm.createContext({
-    document, window: {gdStructuredInputFor: () => ({})},
+    document, installTabTrap() {},
+    window: {addEventListener() {}, gdStructuredInputFor: () => ({policies: [{path: inputPath, policy: previous}]})},
     Option: function() { return document.createElement('option'); },
-    openInlineEditPopover: config => config.makeControl(document.createElement('div')),
     loadCompatibleTypeOptions(select, expected) { selected = expected; },
+    gdUndoRecord(spec) { undo = spec.undo; },
+    loadGraphData() {},
   });
+  for (const module of ['editor-edit-modes', 'editor-type-format', 'editor-overlay-type-expand', 'editor-type-expand-render']) {
+    vm.runInContext(fs.readFileSync(path.join(__dirname, '../../resources/packages/app/editor', module + '.js'), 'utf8'), ctx);
+  }
   vm.runInContext(source, ctx);
+  ctx.submitStructuredCommand = async command => {
+    commands.push(JSON.parse(JSON.stringify(command)));
+    return {ok: true, committed: true, policy: persisted};
+  };
+  let dialog, picker, host;
+  ctx.openInlineEditPopover = config => {
+    dialog = config;
+    host = document.createElement('div');
+    document.body.appendChild(host);
+    picker = config.makeControl(host);
+  };
+  const open = (type, wire) => ctx.openInputPolicyPopover({}, {fnId: 'owner', isCurrent: () => true},
+    {path: inputPath, type, 'candidate-type': wire});
   const variable = ['graphden.input/value-variable', 'item'];
   for (const [type, wire] of [['item', variable], [['list', 'item'], ['list', variable]], ['text', undefined]]) {
-    ctx.openInputPolicyPopover({}, {fnId: 'owner'}, {path: ['value'], type, 'candidate-type': wire});
+    open(type, wire);
     assert.deepEqual(selected, wire ?? type);
+    assert.equal(host.querySelectorAll('.type-execution-select').length, 0);
   }
+  const callback = ['fn', {item: variable}, 'int', [], ['execution-var', 'runtime']];
+  const literal = ['refine', 'text', ['=', callback]];
+  const wire = ['map', 'keyword', ['fn', {label: literal}, ['list', callback], ['io'], 'unknown']];
+  const original = JSON.stringify(wire);
+  for (const unsupported of [{callback}, ['tuple', callback], ['union', 'null', callback]]) {
+    open(unsupported, unsupported);
+    assert.equal(host.querySelectorAll('.type-execution-select').length, 0,
+      'unsupported root keeps the named type picker only');
+  }
+  open(wire, wire);
+  const controls = host.querySelectorAll('.type-execution-select');
+  assert.equal(controls.length, 2, 'never treat refinement data as a type');
+  assert.equal(controls[0].getAttribute('aria-label'), 'Execution profile for Map value');
+  assert.equal(controls[1].getAttribute('aria-label'), 'Execution profile for Map value → Return → Element');
+  picker.value = ':reset';
+  picker.dispatch('change');
+  assert.ok(controls.every(row => row.disabled), 'a replacement type excludes a simultaneous profile edit');
+  picker.value = '';
+  picker.dispatch('change');
+  controls[0].value = 'jvm';
+  controls[1].value = 'browser';
+  controls[1].dispatch('change');
+  assert.equal(picker.disabled, true);
+  await dialog.doSave(picker, host);
+  const next = ['map', 'keyword', ['fn', {label: literal},
+    ['list', ['fn', {item: variable}, 'int', [], ['browser-main']]], ['io'], ['jvm-server']]];
+  const target = {action: 'configure', 'fn-id': 'owner', path: inputPath};
+  assert.deepEqual(commands.shift(), {...target, previous, policy: {required: true, type: next}});
+  assert.equal(JSON.stringify(wire), original);
+  await undo();
+  assert.deepEqual(commands.shift(), {...target, previous: persisted, policy: previous});
 }
 
 async function run() {
-  checkConstraintTypes();
+  await checkConstraintTypes();
   await checkRefreshFence();
   const requests = [];
   const buttons = new Map();
@@ -142,6 +194,11 @@ async function run() {
     assert.deepEqual(picker.candidateType, wire);
     assert.equal(picker.displayType, 'a');
   }
+  ctx.openStructuredInputPopover({isConnected: true}, target, 'bind',
+    {path: field.path, type: ['fn', {}, 'int', [], ['browser-main']]});
+  popover.makeControl(host);
+  buttons.get('Choose function')();
+  assert.equal(picker.waitForCompatibility, true, 'show the incompatible runtime before binding');
   ctx.openStructuredInputPopover({isConnected: true}, target, 'bind', {path: field.path, type: field.type});
   popover.makeControl(host);
   buttons.get('Choose function')();

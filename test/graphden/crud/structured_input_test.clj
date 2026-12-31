@@ -569,3 +569,17 @@
         (doseq [id [nil (random-uuid)]]
           (is (= {:fns [] :slots [] :fn-slots [] :namespaces []}
                  (entities/graph-subtree {} id))))))))
+
+
+(deftest inline-callable-policy-validates-before-staging
+  (let [current [:map :keyword [:fn {:item :text} :int #{} [:execution-var 'E]]]
+        wire ["map" "keyword" ["fn" {:item "text"} "int" [] ["browser-main"]]]
+        [target rows] (#'metadata/callable-rows current wire)]
+    (is (uuid? target))
+    (is (= (assoc-in current [2 4] #{:browser-main})
+           (:constraint (some #(when (= target (:id %)) %) rows))))
+    (doseq [invalid [(assoc-in wire [2 2] "text")
+                     (assoc-in wire [2 4] ["invalid-profile"])
+                     (assoc-in wire [2 3] ["env"])]]
+      (is (thrown? clojure.lang.ExceptionInfo (#'metadata/callable-rows current invalid))))
+    (is (thrown? clojure.lang.ExceptionInfo (#'metadata/callable-rows [:set :int] ["set" "int"])))))

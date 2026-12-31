@@ -310,7 +310,10 @@ function openFnPicker(opts) {
       status.textContent = c.reason || 'This ancestor is unavailable.';
       return;
     }
-    if (opts.waitForCompatibility !== false && expected && !serverLoaded && !serverFailed && loadPromise) {
+    // A caller with a scoped preview uses global compatibility only for
+    // ranking. A verdict arriving just before the click must not block it.
+    if (opts.waitForCompatibility === false) return pickFn(c);
+    if (expected && !serverLoaded && !serverFailed && loadPromise) {
       await loadPromise;
       if (fnPickerEl !== el || request !== choice) return;
       cur = candidates.find((x) => x.qualified === c.qualified) || c;

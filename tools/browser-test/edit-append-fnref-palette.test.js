@@ -23,6 +23,8 @@ withInputProbe('cons', 'item', async (page, list, open) => {
   await dialog.getByRole('button', {name: 'Choose function', exact: true}).click();
   const picker = page.locator('.fn-picker-popover');
   await picker.getByPlaceholder('Filter fns…').fill('button');
+  // Exercise selection after the global verdict, before scoped preview.
+  await picker.locator('.fn-picker-list[data-loaded="true"]').waitFor();
   await picker.locator('.fn-picker-row[data-fn-name="web.components.button"]:visible').click();
   await picker.waitFor({state: 'detached'});
   const {command, receipt} = await submitInputDialog(page, dialog, 'Bind', list, 'bind');

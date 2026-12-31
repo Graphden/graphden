@@ -118,6 +118,8 @@
                                   (-> command (dissoc :expected-version) (assoc :action action)))]
     (when (and expected-version (not= expected-state basis))
       (reject! :input/stale-preview "Refresh the structured input before editing"))
+    (when (= :edit action)
+      (invariant/offer-command-view! storage (vs/current-branch-id storage) binding-id ctx))
     (check-detachable! storage row version)
     (let [patch (when (= action :edit) (replacement exec-ctx ctx row command path))]
       {:owner (get-in ctx [:fns fn-id]) :expected-state basis :expected-version version
@@ -131,8 +133,11 @@
         {:keys [fn-id binding-id] :as command} (normalize-command action :preview request)]
     (bind/with-input-write storage
                            (fn [snapshot]
-                             (merge {:ok true :action action :fn-id fn-id :binding-id binding-id}
-                                    (select-keys (plan ctx snapshot action command) [:expected-state :expected-version]))))))
+                             (let [preview! #(merge {:ok true :action action :fn-id fn-id :binding-id binding-id}
+                                                    (select-keys (plan ctx snapshot action command) [:expected-state :expected-version]))]
+                               (if (= :edit action)
+                                 (invariant/with-edit-view snapshot (vs/current-branch-id snapshot) binding-id preview!)
+                                 (preview!)))))))
 
 
 (defn- write-plan!

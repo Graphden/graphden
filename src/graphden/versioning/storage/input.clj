@@ -262,19 +262,48 @@
   [storage branch id f]
   (let [connection (tx/datasource storage)]
     (if (and (instance? java.sql.Connection connection) (not (java.sql.Connection/.getAutoCommit ^java.sql.Connection connection)))
-      (binding [*edit-view* {:connection connection :branch branch :id id :snapshot (volatile! nil)}]
+      (binding [*edit-view* {:connection connection :branch branch :id id :snapshot (volatile! nil) :command (volatile! nil)}]
         (f))
       (f))))
 
 
+(defn offer-command-view!
+  "Offer the editor's complete authorized closure before rehearsing a
+   replacement. Only useful inside the same locked edit transaction."
+  [storage branch-id binding-id frozen]
+  (let [{:keys [connection branch id command]} *edit-view*]
+    (when (and command (= id binding-id) (= branch branch-id)
+               (identical? connection (tx/datasource storage))
+               (contains? (:bindings frozen) id)
+               (not-any? callback-map/packed? (vals (:fns frozen))))
+      (vreset! command (select-keys frozen [:fns :fields :members :bindings])))))
+
+
+(defn- isolated-command-view
+  "A foreign scope can traverse this edge only via a reference to its
+   owner or a descendant inheriting the edge. Check both reverse indexes
+   on the invariant checker's storage. Otherwise retain branch validation."
+  [storage branch frozen {:keys [fn-id id] :as candidate}]
+  (let [prior (get-in frozen [:bindings id])
+        location (juxt :fn-id :scope-path :target-path)]
+    (when (and prior (= (location (rows/normalize prior)) (location (rows/normalize candidate)))
+               (contains? (:fns frozen) fn-id)
+               (not (:public-root prior))
+               (empty? (sp/query-ref-many-owners-batch storage :fn :parent-ids [fn-id]))
+               (empty? (res/resolve-all-entities storage :input-binding branch {:ref-fn-id fn-id})))
+      frozen)))
+
+
 (defn- candidate-view
   [storage branch-id candidates]
-  (let [{:keys [connection branch id snapshot]} *edit-view*]
+  (let [{:keys [connection branch id snapshot command]} *edit-view*]
     (if (and snapshot (= branch branch-id) (identical? connection (tx/datasource storage))
              (= 1 (count candidates)) (= id (:id (first candidates))))
       (if-let [view @snapshot]
         (do (vreset! snapshot nil) view)
-        (let [view (read-view storage branch-id)]
+        (let [view (or (when-let [frozen @command]
+                         (isolated-command-view storage branch-id frozen (first candidates)))
+                       (read-view storage branch-id))]
           (when (nil? (:expression-kind (first candidates)))
             (vreset! snapshot view))
           view))

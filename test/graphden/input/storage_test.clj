@@ -786,3 +786,39 @@
                   (is (thrown? clojure.lang.ExceptionInfo
                         (input-storage/check-collisions! st branch :input-binding [(assoc edge :ref-fn-id (random-uuid))]))))))))
         (is (= 2 @reads))))))
+
+
+(deftest locked-command-reuses-only-an-isolated-owners-complete-closure
+  (with-storage [base (base-storage)]
+    (let [v (vs/wrap-with-versioning base)
+          {:keys [owner user name input] :as seed} (seed! v)
+          row (sp/create-entity v :input-binding (literal seed [user name] "before"))
+          id (:id row)
+          branch (vs/current-branch-id v)
+          reads (atom 0)
+          read! input-storage/read-view
+          check! (fn [change]
+                   (with-redefs [input-storage/read-view (fn [storage b] (swap! reads inc) (read! storage b))]
+                     (input-edit/with-binding-transaction!
+                       v
+                       (fn [storage]
+                         (input-storage/with-edit-view
+                           storage branch id
+                           (fn []
+                             (input-storage/offer-command-view!
+                               storage branch id (input-view/collect storage owner (tenancy/browser-source-policy storage)))
+                             (input-storage/check-collisions! (vs/unwrap storage) branch :input-binding [(merge row change)])))))))]
+      (is (nil? (check! {:value "after"})))
+      (is (zero? @reads))
+      (is (thrown? clojure.lang.ExceptionInfo
+            (check! {:expression-kind "ref" :value-present false :value nil :ref-fn-id (random-uuid)})))
+      (is (zero? @reads))
+      (let [caller (sp/create-entity v :fn {:name "caller" :input-type-fn-id input})
+            edge (sp/create-entity v :input-binding {:fn-id (:id caller) :scope-path [] :target-path [user name]
+                                                     :expression-kind "ref" :ref-fn-id owner})]
+        (is (nil? (check! {:value "after"})))
+        (is (= 1 @reads))
+        (binding [vs/*tombstone-delete?* true] (sp/delete-entity v :input-binding (:id edge))))
+      (sp/create-entity v :fn {:name "child" :parent-ids [owner] :input-type-fn-id input})
+      (is (nil? (check! {:value "after"})))
+      (is (= 2 @reads)))))

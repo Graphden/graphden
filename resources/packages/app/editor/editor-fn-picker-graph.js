@@ -47,7 +47,7 @@ window.gdRefreshPickerReturnLabels = entries => {
       let plan;
       let loadedRuntime;
       if (review) {
-        const entries = {initial: params.get('ui-initial'), update: params.get('ui-update'), view: params.get('ui-picker-view')};
+        const entries = {view: params.get('ui-picker-view')};
         if (!params.get('branch') || params.get('branch') === 'main'
           || Object.values(entries).some((id) => !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id || ''))) throw new Error('Choose an explicit review branch and picker entry');
         const response = await window.authFetch('/ui-preview/plan?' + new URLSearchParams({branch: getCurrentBranchName(), ...entries}), {cache: 'no-store'});

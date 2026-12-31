@@ -13,6 +13,7 @@
     [graphden.input.compiler-fixture :as fixture]
     [graphden.input.field-default :as field-default]
     [graphden.input.inheritance :as inheritance]
+    [graphden.input.mapped-sequence :as mapped-sequence]
     [graphden.input.module :as module]
     [graphden.input.obligations :as obligations]
     [graphden.input.source-primitive :as primitive]
@@ -836,6 +837,10 @@
              (try (invoke input nil) nil (catch clojure.lang.ExceptionInfo ex (:type (ex-data ex)))))))))
 
 
+(deftest checked-map-elements-are-lists-on-the-wire
+  (is (= {:listOf "text"} (#'browser/supplied-type! (mapped-sequence/->ElementCheck :text)))))
+
+
 (deftest projected-computed-list-retains-its-element-check-on-the-wire
   (let [domain [:list [:map :keyword :any]]
         source {:root {:input {:coll [:union :null domain] :key :int :default :any :computed domain}
@@ -854,3 +859,68 @@
     (is (= {:ok false} (wire/decode-value (:value valid))))
     (is (some? (:error invalid)))
     (is (some #{{:listOf {:mapOf ["keyword" "any"]}}} (tree-seq coll? seq plan)))))
+
+
+(deftest browser-checks-bounded-refinements-before-invocation
+  (doseq [[domain accepted rejected]
+          [[[:refine :text [:matches "^ID(?:[a-z]{3}|[0-9]{2})(?![\\s\\S])"]]
+            ["IDabc" "ID42"] ["IDab" "IDabc\n" "IDABC" "IDab3" "id42"]]
+           [[:refine :int [:>= 3]] [3 42] [2 -1 "3"]]]]
+    (let [source (-> definitions
+                     (assoc-in [:root :input :coll :name] domain)
+                     (update-in [:root :bindings] dissoc [:coll :name]))
+          {:keys [analysis options]} (checked-model source)
+          invoke (jvm/compile-named analysis options)
+          inputs (mapv #(hash-map :coll {:name %}) (concat accepted rejected))
+          results (run-browser (browser/export-named analysis options) inputs)]
+      (doseq [[input result] (map vector inputs results)]
+        (if (some #{(get-in input [:coll :name])} accepted)
+          (is (= (:value result) (wire/encode-value (invoke input {}))))
+          (do
+            (is (thrown? clojure.lang.ExceptionInfo (invoke input {})))
+            (is (= "Value does not match the required graph input type" (:error result))))))))
+  (doseq [pattern ["(a+)+" "^X(?:[z-a]{1})(?![\\s\\S])" "^X(?:[a-z]{3}|.*)(?![\\s\\S])" "^X(?:[a-z]{999})(?![\\s\\S])"]]
+    (is (thrown? clojure.lang.ExceptionInfo (#'browser/supplied-type! [:refine :text [:matches pattern]])))))
+
+
+(deftest shared-browser-entries-retain-their-checked-root-identity
+  (let [{:keys [analysis options]} (checked-model definitions)
+        id (fixture/id :root)
+        reads (atom [])
+        prepare (fn [root] (swap! reads conj root) [analysis options])
+        plan (browser/export-entries {:root id :view id} prepare)]
+    (is (= [id] @reads))
+    (is (= {:root (str id) :view (str id)} (:entries plan)))
+    (is (= #{(str id)} (set (keys (:inputs plan)))))
+    (is (= [{:value (wire/encode-value "Ada") :sequence false}] (run-browser plan [{}])))
+    (is (thrown? clojure.lang.ExceptionInfo (browser/export-entries {:view (random-uuid)} prepare)))))
+
+
+(deftest list-plans-use-declared-operand-order-and-reject-an-open-tail
+  (let [scope [(random-uuid) []]
+        paths {:a [(random-uuid)] :b [(random-uuid)] :tail [(random-uuid)]}
+        source {:generated-list {:operands [:b :a] :append-only? true} :argument-paths paths}
+        wire {:scope-ids {scope "entry"}
+              :address-ids (into {} (map (fn [[k path]] [[scope path] (name k)])) paths)
+              :expressions {[scope (:tail paths)] {:op :literal :value []}}}
+        emit #(#'browser/scope-plan % {} [scope source])]
+    (is (= ["b" "a"] (mapv :fn (get-in (emit wire) [:args 0 :expr :items]))))
+    (is (thrown? clojure.lang.ExceptionInfo (emit (assoc wire :expressions {}))))
+    (is (thrown? clojure.lang.ExceptionInfo (emit (assoc-in wire [:expressions [scope (:tail paths)] :value] [1]))))))
+
+
+(deftest generated-sequences-require-their-verified-visible-owner
+  (let [id (random-uuid)
+        owner (random-uuid)
+        policy {:allow-fn? #(= owner %) :allow-list? #(= [id owner] [%1 %2])}
+        scope {:target-id id :base-fn-id id :root-entry {:effects #{}}
+               :generated-list {:owner-id owner :append-only? true}}
+        check #'browser/scope-primitive!]
+    (is (= "field-value" (:id (check policy scope))))
+    (doseq [[access subject] [[(dissoc policy :allow-list?) scope]
+                              [(assoc policy :allow-fn? (constantly false)) scope]
+                              [policy (dissoc scope :generated-list)]
+                              [policy (assoc scope :target-id (random-uuid))]
+                              [policy (assoc-in scope [:generated-list :owner-id] (random-uuid))]
+                              [policy (assoc-in scope [:root-entry :effects] #{:db})]]]
+      (is (thrown? clojure.lang.ExceptionInfo (check access subject))))))

@@ -105,7 +105,6 @@
   let mounts = [];
   const params = new URLSearchParams(location.search);
   const namespace = params.get('graph');
-  const planId = params.get('plan');
   const branchQuery = new URLSearchParams();
   if (params.has('branch')) branchQuery.set('branch', params.get('branch'));
   const query = branchQuery.size ? '?' + branchQuery : '';
@@ -117,16 +116,21 @@
     try {
       const headers = {}; const token = localStorage.getItem('graphden.auth.password');
       if (token) headers.Authorization = 'Bearer ' + token;
-      if ((namespace || planId) && (!namespace || !planId
-        || !/^[a-zA-Z][a-zA-Z0-9_-]*(?:\.[a-zA-Z][a-zA-Z0-9_-]*)*$/.test(namespace)
-        || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(planId))) throw new Error('Invalid preview graph selection');
-      const response = planId
-        ? await fetch('/api/execute' + query, {method: 'POST', headers: {...headers, 'Content-Type': 'application/json'},
-          body: JSON.stringify({'fn-id': planId, args: {}, 'timeout-ms': 15000}), cache: 'no-store'})
-        : await fetch('/ui-preview/plan' + query, {headers, cache: 'no-store'});
-      const payload = await response.json();
-      if (!response.ok || payload.ok === false || payload.status === 'failed') throw new Error(payload.reason || payload.error || 'Graph export failed');
-      const plan = planId ? payload.result : payload;
+      const selection = new URLSearchParams(branchQuery);
+      const roles = ['initial', 'update', 'view'];
+      if (namespace || roles.some(role => params.has(role))) {
+        if (!namespace || !/^[a-zA-Z][a-zA-Z0-9_-]*(?:\.[a-zA-Z][a-zA-Z0-9_-]*)*$/.test(namespace)) {
+          throw new Error('Invalid preview namespace');
+        }
+        for (const role of roles) {
+          const id = params.get(role);
+          if (!id || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(id)) throw new Error('Invalid preview entry');
+          selection.set(role, id);
+        }
+      }
+      const response = await fetch('/ui-preview/plan' + (selection.size ? '?' + selection : ''), {headers, cache: 'no-store'});
+      const plan = await response.json();
+      if (!response.ok || plan.ok === false) throw new Error(plan.reason || plan.error || 'Graph export failed');
       const runtime = api.createRuntime(plan);
       mounts.forEach((item) => { item.dispose(); });
       mounts = ['ui-preview-first', 'ui-preview-second'].map((id) => mount(document.getElementById(id), runtime));

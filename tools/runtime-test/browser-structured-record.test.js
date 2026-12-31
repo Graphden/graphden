@@ -72,7 +72,7 @@ const callback = scopedFn('callback', 'callback', 'equal?', {
 });
 callback.args.find((arg) => arg.name === 'b').present = 'outer';
 const externalValue = scopedFn('outer', 'entry', 'const', {value: literal(true)});
-function runCallback(entry, supplied = {}, callbackPlan = callback) {
+function runCallback(entry, supplied = {}, callbackPlan = callback, helpers = []) {
   return graph.createRuntime({
     format: 2, primitiveAbi: 1, entries: {view: 'entry'},
     inputs: {entry: {structured: {
@@ -84,7 +84,7 @@ function runCallback(entry, supplied = {}, callbackPlan = callback) {
       required: [],
     }}},
     primitives: ['map', 'const', 'equal?'].map((op) => ({id: op, op})),
-    functions: [entry, externalValue, callbackPlan],
+    functions: [entry, externalValue, callbackPlan, ...helpers],
   }).run('view', supplied);
 }
 const namedMap = scopedFn('entry', 'entry', 'map', {
@@ -94,6 +94,19 @@ const namedMap = scopedFn('entry', 'entry', 'map', {
 const mapped = runCallback(namedMap, {items: [true, false, true]});
 assert.deepEqual([...mapped], [true, false, true]);
 assert.throws(() => runCallback(namedMap, {items: [7]}), /does not match/);
+const nestedMap = scopedFn('callback', 'callback', 'map', {
+  coll: literal([true]),
+  func: {...structuredCallback, fn: 'inner', slots: ['nested'], required: ['nested'],
+    presence: [{id: 'nested', kind: 'supplied', sources: []}]},
+});
+const currentItem = scopedFn('current', 'callback', 'const', {
+  value: {kind: 'supplied', slot: 'item', type: 'any'},
+});
+const nestedCheck = scopedFn('inner', 'inner', 'equal?', {a: call('current'), b: call('outer')});
+nestedCheck.args[1].present = 'outer';
+const nestedRun = item => [...runCallback(namedMap, {items: [true, false]}, nestedMap, [item, nestedCheck])].map(row => [...row]);
+assert.deepEqual(nestedRun(currentItem), [[true], [false]]);
+assert.throws(() => nestedRun({...currentItem, frame: 'sibling'}), /Invalid browser input frame/);
 const repeatedSlots = {...structuredCallback, slots: ['item', 'second'], required: ['item', 'second'],
   presence: [...structuredCallback.presence, {id: 'second', kind: 'supplied', sources: []}]};
 const repeatedCallback = scopedFn('callback', 'callback', 'equal?', {

@@ -7,7 +7,8 @@
 
 (defbase _ui-preview-export
   [initial update view]
-  (preview/export-current ctx {:initial initial :update update :view view}))
+  (preview/export-current ctx (cond-> {:view view}
+                                (or initial update) (assoc :initial initial :update update))))
 
 
 (def impls

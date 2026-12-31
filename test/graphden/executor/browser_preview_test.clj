@@ -5,6 +5,7 @@
     [graphden.executor.browser-preview :as preview]
     [graphden.executor.browser-snapshot :as snapshot]
     [graphden.executor.browser-source :as source]
+    [graphden.input.read-view :as view]
     [graphden.tenancy.context :as tenancy]))
 
 
@@ -38,3 +39,27 @@
                        {:view (str (random-uuid))} {:unknown (random-uuid)}]]
         (is (= :invalid-entries (reason #(preview/export-current {} entries)))))
       (is (empty? @reads)))))
+
+
+(deftest nested-projections-follow-references-even-at-one-level
+  (let [owner (random-uuid)
+        edge (random-uuid)
+        child (random-uuid)
+        frozen {:bindings {edge {:ref-fn-id child}}}
+        row {:fn-id owner :expression-kind "projection" :scope-path [edge]}
+        nested? #'preview/nested-projection?]
+    (is (nested? {} frozen row))
+    (is (not (nested? {} frozen (assoc row :scope-path []))))
+    (is (not (nested? {:fns {owner {}}} frozen row)))
+    (is (not (nested? {} (assoc-in frozen [:fns child :constraint] ["graphden.input/list-constructor/2"]) row)))))
+
+
+(deftest rejected-input-must-not-retry-through-another-exporter
+  (let [id (random-uuid)]
+    (binding [source/*installed-inputs* {:fns {}}]
+      (with-redefs [tenancy/tenancy-addon-active? (constantly false)
+                    snapshot/capture-context-policy (constantly {})
+                    source/with-context-snapshot (fn [_ storage f] (f storage identity))
+                    view/collect-roots (fn [& _] (throw (ex-info "private" {:type :input/compile-rejected})))
+                    source/collect-closure (fn [& _] (throw (AssertionError. "Unexpected fallback")))]
+        (is (= :input-rejected (reason #(preview/export-current {} {:view id}))))))))

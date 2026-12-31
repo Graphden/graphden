@@ -78,7 +78,8 @@
         copy (fn [[module-name roots]]
                (let [module (read-source project (str "app/" module-name "/fns.edn"))
                      source (:namespace module)
-                     definitions (mapv #(assoc % :namespace source) (concat (:private-fns module) (:fns module)))
+                     adapters (when-not account-menu? (edn/read-string (slurp (io/file project "tools/ui_preview/entries.edn"))))
+                     definitions (mapv #(assoc % :namespace source) (concat (:private-fns module) (:fns module) adapters))
                      closure (rebase/definition-closure definitions (mapv #(keyword source (name %)) roots))
                      names (set (map :name closure))
                      qualify (fn [ref]
@@ -90,13 +91,7 @@
         definitions (into [] (mapcat copy) modules)]
     (when-not (= (count definitions) (count (set (map :name definitions))))
       (throw (ex-info "Preview modules declare conflicting names" {})))
-    (if account-menu?
-      definitions
-      (let [module (read-source project "app/ui-preview/fns.edn")
-            exporter (first (filter #(= :browser-plan-export (:name %)) (:fns module)))]
-        (conj definitions {:name :browser-plan :namespace destination :source-namespace source-path
-                           :parent (keyword source-path (name (:name exporter))) :input (:input exporter)
-                           :bind (update-vals entries #(vector :ref (keyword source-path (name %))))})))))
+    definitions))
 
 
 (defn- validate-plan!
@@ -104,6 +99,32 @@
   (let [plan (request url :get (str "/ui-preview/plan?" query) nil)]
     (when-not (= expected (:entries plan))
       (throw (ex-info "Preview entry functions do not resolve to the editable copy" {})))))
+
+
+(defn- new-namespace-chain
+  "Only the exact generated leaf and its new ancestors, deepest first.
+   An absent or ambiguous path provides no evidence of ownership."
+  [baseline rows path]
+  (let [children (group-by (juxt :parent-id :name) rows)]
+    (loop [[part & more] (str/split path #"\.") parent nil chain ()]
+      (let [[row & duplicates] (children [parent part])
+            id (:id row)]
+        (when (and (uuid? (some-> id parse-uuid)) (empty? duplicates))
+          (let [fresh (if (contains? baseline id) () (conj chain id))]
+            (if (seq more) (recur more id fresh) fresh)))))))
+
+
+(defn- rollback-preview!
+  [url encoded-branch created baseline graph-namespace]
+  (when (some #(= (select-keys created [:id :name]) (select-keys % [:id :name]))
+              (:branches (request url :get "/api/branches" nil)))
+    (request url :delete (str "/api/branches/" encoded-branch) nil)
+    ;; Namespace identities survive branch deletion. The API checks that
+    ;; no other branch uses a namespace before accepting its removal.
+    (when baseline
+      (let [rows (:namespaces (request url :get "/api/graph/entities?scope=index" nil))]
+        (doseq [id (new-namespace-chain baseline rows graph-namespace)]
+          (request url :delete (str "/api/entities/ns/" id) nil))))))
 
 
 (defn- prepare
@@ -115,21 +136,21 @@
     (throw (ex-info "Choose a new branch; existing preview edits are never overwritten" {})))
   ;; The authenticated reads above/below check capabilities and installation.
   ;; Package-authored graph export is not a prerequisite for ordinary copies.
-  (when-not (some #(= (str (ids/fn-id "app.ui-preview" :browser-plan-export)) (:id %))
-                  (:fns (request url :get "/api/graph/entities?scope=index" nil)))
-    (throw (ex-info "The running prototype lacks browser-plan-export; rebuild this worktree first" {})))
-  (let [graph-namespace (str root ".review_" (subs (str (random-uuid)) 0 8))
+  (let [index (request url :get "/api/graph/entities?scope=index" nil)
+        baseline (when (vector? (:namespaces index)) (set (map :id (:namespaces index))))
+        _ (when-not (some #(= (str (ids/fn-id "app.ui-preview" :browser-plan-export)) (:id %)) (:fns index))
+            (throw (ex-info "The running prototype lacks browser-plan-export; rebuild this worktree first" {})))
+        graph-namespace (str root ".review_" (random-uuid))
         project (java.io.File/.getParentFile (java.io.File/.getParentFile (java.io.File/.getParentFile (java.io.File/.getCanonicalFile (io/file *file*)))))
         entries (if account-menu?
                   {:initial :account-menu-initial :update :account-menu-update :view :account-menu-view}
-                  {:initial :menu-initial :update :menu-update :view :menu-view})
+                  {:initial :menu-initial :update :preview-update :view :preview-view})
         expected (into {} (map (fn [[entry n]] [entry (str (ids/fn-id graph-namespace n))])) entries)
         definitions (pure-definitions project graph-namespace account-menu? picker? entries)
         encoded-branch (java.net.URLEncoder/encode branch "UTF-8")
         query (str "branch=" encoded-branch "&initial=" (:initial expected)
                    "&update=" (:update expected) "&view=" (:view expected))
         picker-id (when picker? (str (ids/fn-id graph-namespace :picker-view)))
-        plan-id (str (ids/fn-id graph-namespace :browser-plan))
         created (:branch (request url :post "/api/branches"
                                   (json/generate-string {:name branch :base-branch-id "main"}) "application/json"))]
     (when-not (and (:id created) (= branch (:name created)))
@@ -139,32 +160,20 @@
                             (pr-str {:fns definitions}))]
         (when (seq (:skipped-owned result))
           (throw (ex-info "Preview import unexpectedly referenced package-owned identities" {}))))
-      (if account-menu?
-        (validate-plan! url query expected)
-        (let [plan (:result (request url :post (str "/api/execute?branch=" encoded-branch)
-                                     (json/generate-string {:fn-id plan-id :args {} :timeout-ms 15000})
-                                     "application/json"))]
-          (when-not (= expected (:entries plan))
-            (throw (ex-info "Preview entry functions do not resolve to the editable copy" {})))))
+      (validate-plan! url query expected)
       (when picker?
-        (validate-plan! url (str "branch=" encoded-branch "&initial=" (:initial expected)
-                                 "&update=" (:update expected) "&view=" picker-id)
-                        (assoc expected :view picker-id)))
-      (cond-> {:branch branch :namespace graph-namespace :entries (cond-> expected picker? (assoc :picker-view picker-id))
-               :url (if account-menu?
-                      (str url "/?branch=" encoded-branch
-                           "&ui-initial=" (:initial expected) "&ui-update=" (:update expected)
-                           "&ui-view=" (:view expected) (when picker? (str "&ui-picker-view=" picker-id)) "#" graph-namespace ".theme-canvas-background")
-                      (str url "/ui-preview?branch=" encoded-branch
-                           "&graph=" graph-namespace "&plan=" plan-id))}
-        (not account-menu?) (assoc :plan-id plan-id))
+        (validate-plan! url (str "branch=" encoded-branch "&view=" picker-id) {:view picker-id}))
+      {:branch branch :namespace graph-namespace :entries (cond-> expected picker? (assoc :picker-view picker-id))
+       :url (if account-menu?
+              (str url "/?branch=" encoded-branch
+                   "&ui-initial=" (:initial expected) "&ui-update=" (:update expected)
+                   "&ui-view=" (:view expected) (when picker? (str "&ui-picker-view=" picker-id)) "#" graph-namespace ".theme-canvas-background")
+              (str url "/ui-preview?" query "&graph=" graph-namespace))}
       (catch Exception error
-        (try (when (some #(= (select-keys created [:id :name]) (select-keys % [:id :name]))
-                         (:branches (request url :get "/api/branches" nil)))
-               (request url :delete (str "/api/branches/" encoded-branch) nil))
+        (try (rollback-preview! url encoded-branch created baseline graph-namespace)
              (catch Exception cleanup-error
-               (throw (ex-info "Preview preparation failed; remove its temporary branch manually"
-                               {:branch branch :cleanup-status (:status (ex-data cleanup-error))} error))))
+               (throw (ex-info "Preview preparation failed; check temporary branch and namespace cleanup"
+                               {:branch branch :namespace graph-namespace :cleanup-status (:status (ex-data cleanup-error))} error))))
         (throw error)))))
 
 

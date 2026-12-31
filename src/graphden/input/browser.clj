@@ -1,6 +1,7 @@
 (ns graphden.input.browser
   "Offline format-2 export of a checked structured-input graph."
   (:require
+    [clojure.string :as str]
     [graphden.executor.browser-plan :as browser]
     [graphden.executor.capabilities :as capabilities]
     [graphden.input.browser-default :as browser-default]
@@ -18,13 +19,22 @@
 
 
 (defn- scope-primitive!
-  [allow-fn? {:keys [target-id base-fn-id root-entry]}]
-  (when-not (and (true? (allow-fn? target-id)) (true? (allow-fn? base-fn-id)))
+  [{:keys [allow-fn? allow-list?]} {:keys [target-id base-fn-id root-entry generated-list]}]
+  (when-not (or (and (true? (allow-fn? target-id)) (true? (allow-fn? base-fn-id)))
+                ;; A compiler-owned list is a sequence expression under its
+                ;; caller, never an independently invokable primitive.
+                (and generated-list (:append-only? generated-list) (= target-id base-fn-id)
+                     allow-list? (true? (allow-fn? (:owner-id generated-list)))
+                     (true? (allow-list? target-id (:owner-id generated-list)))))
     (ir/reject! :browser-visibility-denied {}))
-  (let [op (capabilities/browser-op base-fn-id)]
-    (when-not (and op (not= "server-call" op) (empty? (:effects root-entry)))
-      (ir/reject! :unsupported-browser-primitive {:base-fn-id base-fn-id}))
-    {:id (str base-fn-id) :op op}))
+  (when (seq (:effects root-entry))
+    (ir/reject! :unsupported-browser-primitive {:base-fn-id base-fn-id}))
+  (if generated-list
+    field-operation
+    (let [op (capabilities/browser-op base-fn-id)]
+      (when-not (and op (not= "server-call" op))
+        (ir/reject! :unsupported-browser-primitive {:base-fn-id base-fn-id}))
+      {:id (str base-fn-id) :op op})))
 
 
 (defn- call-expr
@@ -40,15 +50,44 @@
 (def ^:private browser-input-types #{:any :null :bool :text :int :numeric :keyword :jsonb :empty-map})
 
 
+(defn- fixed-text-pattern
+  "Compile anchored, fixed-width character alternatives to data. No user
+   regex is executed in the browser or interpreted as JavaScript."
+  [pattern]
+  (when (and (string? pattern) (<= (count pattern) 1024))
+    (when-let [[_ prefix body] (re-matches #"\^([A-Za-z0-9_#-]*)\(\?:([^()]+)\)\(\?!\[\\s\\S\]\)" pattern)]
+      (let [choices (str/split body #"\|" -1)
+            parse (fn [choice]
+                    (when-let [[_ alphabet width] (re-matches #"\[([a-zA-Z0-9-]+)\]\{([1-9][0-9]?)\}" choice)]
+                      (try
+                        (let [match (re-pattern (str "[" alphabet "]"))]
+                          [(parse-long width) (str/join (filter #(re-matches match (str %)) (map char (range 128))))])
+                        (catch java.util.regex.PatternSyntaxException _ nil))))
+            alternatives (mapv parse choices)]
+        (when (every? some? alternatives)
+          {:textPrefix prefix :textAlternatives alternatives})))))
+
+
 (defn- supplied-type!
   [type]
   (cond
     (mapped-sequence/computed-list-type type) (supplied-type! (mapped-sequence/computed-list-type type))
+    (instance? graphden.input.mapped_sequence.ElementCheck type) (supplied-type! [:list (:type type)])
     (= :hiccup-raw-string type) {:anyOf []}
+    (and (types/refine-type? type) (= :int (types/refine-base type))
+         (let [[op n :as rule] (types/refine-constraint type)]
+           (and (= 2 (count rule)) (= :>= op) (int? n) (<= -9007199254740991 n 9007199254740991))))
+    {:intMin (second (types/refine-constraint type))}
+    (and (types/refine-type? type) (= :text (types/refine-base type))
+         (= :matches (first (types/refine-constraint type))))
+    (or (fixed-text-pattern (second (types/refine-constraint type)))
+        (ir/reject! :unsupported-browser-input-type {}))
     (contains? browser-input-types type) (name type)
     (= [:refine [:map :any :any] [:= {}]] type) "empty-map"
     (and (types/union-type? type) (seq (types/union-members type)))
-    {:anyOf (mapv supplied-type! (types/union-members type))}
+    ;; Sets and floating-point values have no browser wire representation.
+    {:anyOf (into [] (comp (remove #(or (= :float %) (types/set-type? %))) (map supplied-type!))
+                  (types/union-members type))}
     (and (types/record-type? type) (every? keyword? (keys type)))
     {:recordFields (mapv (fn [[field t]] [(namespace field) (name field) (supplied-type! t)])
                          (sort-by key type))}
@@ -184,6 +223,20 @@
         (sort-by key paths)))
 
 
+(defn- scope-plan
+  [{:keys [address-ids scope-ids expressions]} owners [scope {:keys [base-fn-id argument-paths generated-list]}]]
+  (let [id (get scope-ids scope)
+        owner (get owners scope)]
+    (if generated-list
+      (let [{:keys [append-only? operands]} generated-list
+            tail (expressions [scope (:tail argument-paths)])]
+        (when-not (and append-only? (= :literal (:op tail)) (= [] (:value tail)))
+          (ir/reject! :unsupported-browser-list {}))
+        (function-plan id (:id field-operation) owner
+                       [{:name "value" :expr {:kind "seq" :items (mapv #(call-expr (address-ids [scope (argument-paths %)])) operands)}}]))
+      (function-plan id base-fn-id owner (scope-arguments scope argument-paths address-ids)))))
+
+
 (defn- input-fields
   [nodes address-ids record-inputs whole-record-inputs encode]
   (mapv (fn [{:keys [name address fields] :as node}]
@@ -251,11 +304,7 @@
   (when-not (fn? allow-fn?)
     (ir/reject! :browser-visibility-policy-required {}))
   (let [{:keys [root-scope expressions scopes parameters frame-layouts] :as plan}
-        (ir/lower-checked analysis options)
-        creators (into #{} (map first) (keys (:closures plan)))]
-    ;; The checked browser closure opcode can only run in its root frame.
-    (when (some (fn [[frame layout]] (and (not= root-scope frame) (some creators (:scopes layout)))) frame-layouts)
-      (ir/reject! :unsupported-closure-scope {}))
+        (ir/lower-checked analysis options)]
     (check-defaults! analysis plan options)
     (when (and closed?
                (or (seq parameters)
@@ -266,18 +315,18 @@
       (ir/reject! :browser-function-limit {}))
     (check-depth! expressions scopes root-scope)
     (let [primitives (into #{field-operation}
-                           (map #(scope-primitive! allow-fn? %)) (vals scopes))
+                           (map #(scope-primitive! options %)) (vals scopes))
           encode (browser/literal-encoder)
-          scope-ids (plan-ids "scope-" (keys scopes))
-          address-ids (plan-ids "field-" (keys expressions))
+          root-id (::entry options)
+          prefix (when root-id (str root-id "/"))
+          scope-ids (cond-> (plan-ids (str prefix "scope-") (keys scopes))
+                      root-id (assoc root-scope (str root-id)))
+          address-ids (plan-ids (str prefix "field-") (keys expressions))
           entry (get scope-ids root-scope)
           inputs (input-plan (get frame-layouts root-scope) (:public-input analysis) address-ids (:whole-record-inputs plan) encode)
           owners (frame-owners frame-layouts scope-ids)
           wire (assoc plan :address-ids address-ids :scope-ids scope-ids :encode encode :layouts frame-layouts)
-          scope-plans (map (fn [[scope {:keys [base-fn-id argument-paths]}]]
-                             (function-plan (get scope-ids scope) base-fn-id (get owners scope)
-                                            (scope-arguments scope argument-paths address-ids)))
-                           scopes)
+          scope-plans (map (partial scope-plan wire owners) scopes)
           expression-plans (map (partial expression-plan wire owners) expressions)]
       {:format 2 :primitiveAbi capabilities/browser-primitive-abi
        :entries {"root" entry}
@@ -299,3 +348,23 @@
    checks. The source authorization contract is the same as export-closed."
   [analysis options]
   (export* analysis options false))
+
+
+(defn export-entries
+  "Compile each distinct checked entry once. Its UUID names the root and
+   namespaces private cells, so no frame can capture another entry's input."
+  [entries prepare]
+  (let [plans (mapv (fn [id]
+                      (let [[analysis options] (prepare id)]
+                        (when-not (and (uuid? id) (= id (:fn-id analysis)))
+                          (ir/reject! :browser-entry-mismatch {}))
+                        (export-named analysis (assoc options ::entry id))))
+                    (sort (distinct (vals entries))))
+        functions (into [] (mapcat :functions) plans)]
+    (when (> (count functions) browser/max-functions)
+      (ir/reject! :browser-function-limit {}))
+    {:format 2 :primitiveAbi capabilities/browser-primitive-abi
+     :entries (update-vals entries str)
+     :inputs (into {} (mapcat :inputs) plans)
+     :primitives (vec (sort-by :id (into #{} (mapcat :primitives) plans)))
+     :functions functions}))

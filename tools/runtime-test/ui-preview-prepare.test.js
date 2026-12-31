@@ -44,19 +44,11 @@ async function preparesAccountMenu({rejectExport = false, rejectImport = false, 
       assert.equal(uri.searchParams.has('create'), false);
       status = rejectImport ? 400 : 200;
       body = rejectImport ? {reason: 'invalid-declaration'} : {imported: true};
-    } else if (uri.pathname === '/api/execute') {
-      const namespace = imported.match(/:namespace "([^"]+)"/)[1];
-      const entries = await promisify(execFile)('bb', ['-cp', 'src', '-e',
-        "(require '[graphden.packages.records.ids :as ids] '[cheshire.core :as json]) " +
-        '(print (json/generate-string (into {} (map (fn [[role n]] [role (str (ids/fn-id ' +
-        JSON.stringify(namespace) + ' n))]) {:initial :menu-initial :update :menu-update :view :menu-view}))))'],
-      {cwd: path.resolve(__dirname, '../..'), timeout: 15000});
-      body = {result: {entries: JSON.parse(entries.stdout)}};
     } else if (uri.pathname === '/ui-preview/plan') {
       assert.equal(uri.searchParams.get('branch'), 'review-fixture');
       status = rejectExport ? 422 : 200;
       body = rejectExport ? {reason: 'visibility-denied'} : {entries: Object.fromEntries(
-        ['initial', 'update', 'view'].map((name) => [name, uri.searchParams.get(name)]))};
+        ['initial', 'update', 'view'].filter(name => uri.searchParams.has(name)).map(name => [name, uri.searchParams.get(name)]))};
     } else if (request.method === 'DELETE' && uri.pathname === '/api/branches/review-fixture') body = {ok: true};
     else { status = 500; body = {reason: 'unexpected-request'}; }
     response.writeHead(status, {'Content-Type': 'application/json'});
@@ -77,8 +69,7 @@ async function preparesAccountMenu({rejectExport = false, rejectImport = false, 
       assert.equal(editor.searchParams.get('branch'), prepared.branch);
       if (generic) {
         assert.equal(editor.searchParams.get('graph'), prepared.namespace);
-        assert.equal(editor.searchParams.get('plan'), prepared['plan-id']);
-        assert(prepared['plan-id']);
+        for (const name of ['initial', 'update', 'view']) assert.equal(editor.searchParams.get(name), prepared.entries[name]);
       } else {
         for (const name of ['initial', 'update', 'view']) assert.equal(editor.searchParams.get('ui-' + name), prepared.entries[name]);
         assert.equal(editor.hash, '#' + prepared.namespace + '.theme-canvas-background');
@@ -94,7 +85,7 @@ async function preparesAccountMenu({rejectExport = false, rejectImport = false, 
     }
     if (generic) {
       assert.match(imported, /:name :menu-view\b/);
-      assert.match(imported, /:name :browser-plan\b/);
+      assert.match(imported, /:name :preview-update\b/);
       assert.doesNotMatch(imported, /:name :_ui-preview-export\b/);
     } else {
       assert.match(imported, /:name :account-menu-view/);
@@ -103,7 +94,7 @@ async function preparesAccountMenu({rejectExport = false, rejectImport = false, 
     assert.match(imported, /:source-namespace "/);
     assert.doesNotMatch(imported, /:args \{/);
     assert.deepEqual(requests, [['GET', '/api/branches'], ['GET', '/api/graph/entities'], ['POST', '/api/branches'],
-      ['POST', '/api/import/graph'], ...(rejectImport ? [] : [generic ? ['POST', '/api/execute'] : ['GET', '/ui-preview/plan']]),
+      ['POST', '/api/import/graph'], ...(rejectImport ? [] : [['GET', '/ui-preview/plan']]),
       ...(picker && !rejectExport ? [['GET', '/ui-preview/plan']] : []),
       ...(rejectExport || rejectImport ? [['GET', '/api/branches']] : []),
       ...((rejectExport || rejectImport) && !replaced ? [['DELETE', '/api/branches/review-fixture']] : [])]);

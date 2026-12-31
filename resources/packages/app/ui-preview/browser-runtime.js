@@ -511,6 +511,19 @@
   }
   function matchesInput(value, type, tick) {
     if (typeof type === 'string') return matchesPrimitiveInput(value, type);
+    if (type && Object.hasOwn(type, 'intMin')) {
+      return Number.isSafeInteger(value) && Number.isSafeInteger(type.intMin) && value >= type.intMin;
+    }
+    if (Array.isArray(type?.textAlternatives)) {
+      if (typeof value !== 'string' || typeof type.textPrefix !== 'string' || !value.startsWith(type.textPrefix)) return false;
+      const tail = value.slice(type.textPrefix.length);
+      return type.textAlternatives.some(([width, chars]) => {
+        tick();
+        if (tail.length !== width) return false;
+        for (const c of tail) { tick(); if (!chars.includes(c)) return false; }
+        return true;
+      });
+    }
     if (type && Object.hasOwn(type, 'textEnum')) {
       if (typeof value !== 'string' || Object.keys(type).length !== 1 || !Array.isArray(type.textEnum)) return false;
       let found = false;
@@ -616,8 +629,17 @@
         root.present = structuredPresence(structured, slots, tick);
       }
       let open = true;
+      // Resolve captures along the lexical chain only. Each invocation keeps
+      // its own slots and memoized results, including nested callbacks.
+      function lookupFrame(frame, matches) {
+        while (frame && !matches(frame)) {
+          tick();
+          frame = frame.parent;
+        }
+        return frame;
+      }
       const available = (address, frame) => address === undefined
-        || frame.present?.has(address) || frame.parent?.present?.has(address);
+        || !!lookupFrame(frame, owner => owner.present?.has(address));
       function assertLiveCallback() {
         if (!open) throw new Error('Graph callback is outside its invocation');
       }
@@ -660,7 +682,7 @@
             }
           }
           const frame = {slots, names: new Map(), parent, frame: value.fn,
-            present: structuredPresence(value, slots, tick, parent.present)};
+            present: structuredPresence(value, slots, tick, {has: address => available(address, parent)})};
           if (entryCell !== null) call(entryCell, frame);
           return call(value.fn, frame);
         };
@@ -720,7 +742,7 @@
             }
             // The raw override belongs to the declaring invocation; the
             // default itself still evaluates in this fresh callback frame.
-            const supplied = frame.slots.has(value.slot) ? frame.slots : frame.parent?.slots;
+            const supplied = lookupFrame(frame, owner => owner.slots.has(value.slot))?.slots;
             const input = supplied?.has(value.slot)
               ? force(supplied.get(value.slot)) : call(value.source, frame);
             return checkedInput(input, value.type, tick);
@@ -782,7 +804,7 @@
           case 'closure': return closure(value, frame);
           case 'checked-closure':
           case 'checked-entry-closure': {
-            if (!structured || frame.parent || !Array.isArray(value.slots)
+            if (!structured || !Array.isArray(value.slots)
                 || value.slots.length > operationLimit
                 || new Set(value.slots).size !== value.slots.length
                 || value.slots.some(slot => typeof slot !== 'string')) {
@@ -818,8 +840,8 @@
         if (structured) {
           const owner = functions.get(fnId)?.frame;
           if (owner !== undefined && owner !== incoming.frame) {
-            if (!incoming.parent || owner !== incoming.parent.frame) throw new Error('Invalid browser input frame');
-            incoming = incoming.parent;
+            incoming = lookupFrame(incoming, frame => frame.frame === owner);
+            if (!incoming) throw new Error('Invalid browser input frame');
           }
         }
         let byFunction = cache.get(incoming);

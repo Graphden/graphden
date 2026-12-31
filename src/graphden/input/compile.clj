@@ -79,17 +79,24 @@
       (reduce (fn [checked check] (check checked)) value checks))))
 
 
-(defn- prepare-frame
+(defn lowering-options
+  "Resolve the checked addresses once, for either execution or export.
+   Only the JVM compiler can opt into allocating runtime cells."
   [analysis {:keys [context implementations detached-closures?]}]
-  (let [plan (ir/lower-checked analysis {:snapshot-id (:snapshot-id context)
-                                         :target-names (update-vals (:fns context) :name)
-                                         :declarations (:fns context)
-                                         :input-bindings (:bindings context)
-                                         :original-projections (merge (native-inputs/projection-links context analysis) (:source-original-projections context))
-                                         :scoped-references (:source-scoped-references context)
-                                         :implementations implementations
-                                         :compile-cells? true
-                                         :detached-closures? detached-closures?})
+  {:context context
+   :snapshot-id (:snapshot-id context)
+   :target-names (update-vals (:fns context) :name)
+   :declarations (:fns context)
+   :input-bindings (:bindings context)
+   :original-projections (merge (native-inputs/projection-links context analysis) (:source-original-projections context))
+   :scoped-references (:source-scoped-references context)
+   :implementations implementations
+   :detached-closures? detached-closures?})
+
+
+(defn- prepare-frame
+  [analysis {:keys [context] :as options}]
+  (let [plan (ir/lower-checked analysis (assoc (lowering-options analysis options) :compile-cells? true))
         plan (cond-> plan (seq (:resolver-arguments analysis)) arguments/with-resolver-values)
         plan (memo/with-stored-record-keys plan)
         plan (memo/with-original-map-callbacks plan analysis (:source-scoped-references context))

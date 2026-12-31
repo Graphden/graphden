@@ -2,6 +2,7 @@
 
 const assert = require('node:assert/strict');
 const {chromium} = require('playwright');
+const {openInputs, submitInputDialog} = require('../structured-input-helpers');
 
 const [origin, owner, ownerName, target, label, targetName] = process.argv.slice(2);
 const token = process.env.GD_BROWSER_FIXTURE_TOKEN;
@@ -10,21 +11,9 @@ assert.ok(owner && ownerName && token
   && (label === 'label' || (target && targetName && ['profile', 'profile.name', 'payload.callback'].includes(label))));
 
 async function applyChange(page, dialog, label) {
-  const [, response] = await Promise.all([
-    page.waitForResponse(reply => new URL(reply.url()).pathname === '/api/structured-input/preview')
-      .then(async reply => {
-        assert.equal(reply.status(), 200, 'input preview HTTP ' + reply.status());
-        assert.equal((await reply.json()).ok, true);
-      }),
-    page.waitForResponse(reply => new URL(reply.url()).pathname === '/api/structured-input/apply',
-      {timeout: 30000}),
-    dialog.getByRole('button', {name: label, exact: true}).click(),
-  ]);
-  const result = await response.json();
-  assert.equal(response.status(), 200, JSON.stringify(result));
-  assert.equal(result.committed, true);
-  await dialog.waitFor({state: 'hidden'});
-  return {body: response.request().postDataJSON(), result};
+  const action = {Bind: 'bind', Save: 'edit', Remove: 'remove'}[label];
+  const {command, receipt} = await submitInputDialog(page, dialog, label, owner, action);
+  return {body: command, result: receipt};
 }
 
 async function exerciseOptionalText(page) {
@@ -140,7 +129,7 @@ async function exercise() {
     await page.addInitScript(({origin, token}) => {
       if (location.origin === origin) localStorage.setItem('graphden.auth.password', token);
     }, {origin, token});
-    page.setDefaultTimeout(12000);
+    page.setDefaultTimeout(30000);
     const documentResponse = await page.goto(origin, {waitUntil: 'domcontentloaded'});
     assert.equal(documentResponse.status(), 200);
 
@@ -192,7 +181,7 @@ async function exercise() {
 
     const waitForVersion = previous => page.waitForFunction(({owner, binding, previous}) => {
       const descriptor = window.gdStructuredInputFor?.(owner);
-      return descriptor?.occupied?.some(field => field['binding-id'] === binding
+      return window.gdGraphEditsReady() && descriptor?.occupied?.some(field => field['binding-id'] === binding
         && field['version-id'] !== previous);
     }, {owner, binding, previous});
 
@@ -203,7 +192,16 @@ async function exercise() {
     assert.equal(await summary.textContent(), 'Function · ' + targetName);
     const wire = page.locator('.edge-label-overlay[data-arg-name="' + label + '"]');
     await wire.waitFor();
-    assert.equal(await wire.getByRole('button', {name: 'Rename slot ' + label}).count(), 0);
+    // An owned input can be renamed while bound. The editor targets the
+    // leaf, even when the canvas label includes its enclosing record.
+    const rename = wire.getByRole('button', {name: 'Rename slot ' + label, exact: true});
+    assert.equal(await rename.count(), 1);
+    await rename.press('Enter');
+    const nameInput = page.locator('.arg-value-edit-popover .arg-value-edit-input');
+    assert.equal(await nameInput.inputValue(), label.split('.').at(-1));
+    await nameInput.press('Escape');
+    await nameInput.waitFor({state: 'detached'});
+    assert.equal(await summary.textContent(), 'Function · ' + targetName);
     if (label === 'profile.name') {
       await page.locator('[data-insp-tab="bindings"]').click();
       const inspector = page.locator('#gd-insp-tabbody [data-inspector-inputs]');
@@ -232,7 +230,7 @@ async function exercise() {
     if (label === 'profile.name') {
       await page.locator('[data-insp-tab="overview"]').click();
       await page.locator('[data-inspector-inputs]').waitFor({state: 'detached'});
-      if (!await edit.isVisible()) await page.getByRole('button', {name: 'Structured inputs', exact: true}).press('Enter');
+      await openInputs(page, owner);
     }
     await edit.press('Enter');
     const saved = await change.getByRole('textbox', {name: 'New value for ' + label}).inputValue();
@@ -255,6 +253,17 @@ async function exercise() {
     assert.equal(removed.body['binding-id'], binding);
     assert.equal(Object.hasOwn(removed.body, 'ref-fn-id'), false);
     assert.equal(Object.hasOwn(removed.body, 'value'), false);
+    await page.waitForFunction(({owner, binding}) => {
+      const current = window.gdStructuredInputFor?.(owner);
+      return window.gdGraphEditsReady() && current?.fields?.length
+        && !current.occupied?.some(field => field['binding-id'] === binding);
+    }, {owner, binding});
+    await openInputs(page, owner);
+    // A formerly occupied leaf is back under its free record.
+    if (label === 'profile.name') {
+      const record = page.getByRole('button', {name: /^profile — Type:/});
+      if (await record.getAttribute('aria-expanded') !== 'true') await record.press('Space');
+    }
     await page.getByRole('button', {name: 'Bind ' + label, exact: true}).waitFor();
     assert.deepEqual(errors, []);
   } catch (error) {
@@ -263,7 +272,11 @@ async function exercise() {
       rows: document.querySelectorAll('.fn-picker-row').length,
       matches: Array.from(document.querySelectorAll('.fn-picker-row')).filter(row => row.textContent.includes(input.value)).length,
     }))).catch(() => null);
-    console.error('Editor refresh evidence', {picker, requests: requests.slice(-16), refreshErrors: refreshErrors.slice(-10)});
+    const disclosure = await page.locator('.structured-input-strip button, .structured-bound-row button')
+      .evaluateAll(rows => rows.map(row => [row.getAttribute('aria-label') || row.textContent,
+        row.getAttribute('aria-expanded'), row.disabled, row.getClientRects().length > 0])).catch(() => null);
+    const rejected = await page.locator('.arg-value-edit-error.visible').count();
+    console.error('Editor refresh evidence', {rejected, disclosure, picker, requests: requests.slice(-16), refreshErrors: refreshErrors.slice(-10)});
     throw error;
   } finally {
     await browser.close();

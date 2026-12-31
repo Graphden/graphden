@@ -596,9 +596,10 @@
         api-cache (ig/init-key :exec/api-routes-js-cache {:context ctx :branch-router app})]
     (try
       (is (<= 200 (:status created) 299))
-      (browser/exercise-with-timeout! 120 handler token "tools/browser-test/fixtures/structured-reference-bind.js"
+      ;; Each session exercises four preview/apply cycles and waits for each graph refresh.
+      (browser/exercise-with-timeout! 240 handler token "tools/browser-test/fixtures/structured-reference-bind.js"
                                       owner owner-name uppercase "profile.name" "reference-uppercase")
-      (browser/exercise-with-timeout! 120 handler token "tools/browser-test/fixtures/structured-reference-bind.js"
+      (browser/exercise-with-timeout! 240 handler token "tools/browser-test/fixtures/structured-reference-bind.js"
                                       owner owner-name profile-ref "profile" "reference-profile")
       (let [view (subtree origin token owner)
             fields (get-in view [:fields 0 :fields])

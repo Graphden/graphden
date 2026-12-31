@@ -322,9 +322,24 @@
             leaves projections)))
 
 
+(defn- referenced-read?
+  "While inspecting an unfinished call, a checked value edge may itself
+   require a read validator. Keep that obligation intact for compilation."
+  [{:keys [fn-id scopes dependencies]} [[owner via] _ :as address] expected]
+  (let [{:keys [binding-id reference expression expected-type]} (get-in scopes [via :bindings address])
+        target (:fn-id expression)
+        path (conj via binding-id)]
+    (and (= owner fn-id) (uuid? binding-id) (uuid? target)
+         (= :value (:mode reference)) (= {:kind :ref :fn-id target} expression)
+         (= target (get-in scopes [path :fn-id]))
+         (= expected expected-type (:actual-type reference))
+         (some #{{:from address :to [owner path] :binding-id binding-id :target-fn-id target :mode :value}}
+               dependencies))))
+
+
 (defn- open-callback-analysis
-  "Only unfilled public inputs may still require validation. An open
-   callback permits inspection, never invocation."
+  "An open public callback permits inspection, never invocation. Account
+   for each deferred read on the public fields or their value edges."
   [{:keys [obligations] :as analysis} {:keys [address code]}]
   (let [reads (public-reads analysis)
         missing (reads address)]
@@ -337,7 +352,8 @@
                (every? (fn [{:keys [id address expected-type additional-types kind trigger]}]
                          (and address (= :value-type kind) (= :field-read trigger) (= [address kind trigger] id)
                               (empty? additional-types) (some? expected-type)
-                              (= expected-type (reads address))))
+                              (or (= expected-type (reads address))
+                                  (referenced-read? analysis address expected-type))))
                        obligations))
       (assoc analysis ::open-callback? true))))
 
@@ -449,7 +465,7 @@
       {:ok false :status :rejected :http-status 400 :error "Invalid structured arguments"
        :error-data {:reason :invalid-structured-arguments :code (or code :invalid-wire-value)}}
       (contains? #{:input/unresolved-contract :input/compile-rejected :input/invalid-binding :input/invalid-row
-                   :types/nominal-reference :types/unsupported-validator :types/check-failed :browser-plan/unsupported
+                   :types/nominal-reference :types/unsupported-validator :types/expects-effects-drift :types/check-failed :browser-plan/unsupported
                    :storage-error/candidate-limit :storage-error/bounded-query-unsupported} type)
       {:ok false :status :rejected :http-status 400 :error "Structured input is unavailable"
        :error-data {:reason :structured-input-unavailable}}
@@ -507,7 +523,14 @@
                          {:free-slots (:free-slots run) :graph-hash (source-hash frozen)})
                        (catch clojure.lang.ExceptionInfo error (rejection error) nil)))]
       {:analysis analysis :runnable runnable})
-    (catch clojure.lang.ExceptionInfo error (rejection error) nil)))
+    (catch clojure.lang.ExceptionInfo error
+      (rejection error)
+      (let [{:keys [type fn-name computed]} (ex-data error)]
+        ;; Only the inspected owner's own diagnostic describes this card.
+        ;; A rejected graph provides neither execution nor callback authority.
+        (when (and (= :types/expects-effects-drift type) (= root fn-name)
+                   (set? computed) (every? types/known-effect-categories computed))
+          {:computed-effects computed})))))
 
 
 (defn- template-parameters

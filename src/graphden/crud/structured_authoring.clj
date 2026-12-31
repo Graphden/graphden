@@ -58,8 +58,12 @@
    Walk only the authorized snapshot and verify the original donor."
   [ctx frozen parent]
   (let [input (get-in frozen [:fns parent :input-type-fn-id])
-        [base & derived] (inheritance/declaration-order frozen parent)]
-    (and input (package-contract? ctx frozen base)
+        [base & derived] (try
+                           (inheritance/declaration-order frozen parent)
+                           (catch clojure.lang.ExceptionInfo error
+                             (when-not (= :input/unresolved-contract (:type (ex-data error)))
+                               (throw error))))]
+    (and input base (package-contract? ctx frozen base)
          (every? (fn [id]
                    (let [{:keys [parent-ids input-type-fn-id] :as row} (get-in frozen [:fns id])]
                      (and (seq parent-ids) (= input input-type-fn-id)

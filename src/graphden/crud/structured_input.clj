@@ -601,9 +601,9 @@
     (source/with-snapshot storage
                           (fn [snapshot authorize!]
                             (let [ctx (read-view/collect snapshot root authorize!)
-                                  {:keys [analysis runnable]} (when exec-ctx (run/editor-input exec-ctx ctx root))
+                                  {:keys [analysis runnable computed-effects]} (when exec-ctx (run/editor-input exec-ctx ctx root))
                                   declared (or analysis (analyze ctx root))
-                                  reference-offer (when (and exec-ctx editor? (not runnable))
+                                  reference-offer (when (and exec-ctx editor? (not runnable) (nil? computed-effects))
                                                     (run/reference-input-offer exec-ctx ctx root declared))
                                   graph (or (:analysis reference-offer) declared)
                                   editable? (and editor? (editing-authorized? snapshot ctx root))]
@@ -625,6 +625,7 @@
                                     {:owners (when links? (set (keys (:fns ctx))))
                                      :links (when links? (checked-links ctx fields))
                                      :input (cond-> view
+                                              computed-effects (assoc :computed-effects computed-effects)
                                               rule (assoc :return-rule rule)
                                               runnable? (assoc :run-available true)
                                               (and reference-offer (= :available (:status view)))

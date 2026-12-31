@@ -349,7 +349,8 @@ function appendEffectsStrip(c) {
   //                                (over-declared, harmless)
   if (cardFnEntity.name && typeof richTypeEntryOf === 'function') {
     const re = richTypeEntryOf(cardFnEntity);
-    const computed = (re && Array.isArray(re.effects)) ? re.effects : [];
+    const diagnosed = window.gdStructuredInputFor?.(cardFnEntity.id)?.['computed-effects'];
+    const computed = Array.isArray(diagnosed) ? diagnosed : Array.isArray(re?.effects) ? re.effects : [];
     // Prefer the live DB value (updated by UI edits) over the
     // richTypes snapshot which is rebuilt only at server start.
     const dbDeclared = Array.isArray(cardFnEntity['expects-effects'])

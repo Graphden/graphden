@@ -152,8 +152,7 @@
         row (input/call-with-types ctx #(proposed-row ctx before command id))
         after (assoc-in ctx [:bindings (:id row)] row)
         graph (cond
-                ref-fn-id (run/compiled-analysis exec-ctx after fn-id)
-                (::run/open-callback? before) (run/editor-analysis exec-ctx after fn-id)
+                (or ref-fn-id (::run/open-callback? before)) (run/editor-analysis exec-ctx after fn-id)
                 (:compiled-input? before) (run/checked-analysis exec-ctx after fn-id)
                 :else (structured/analyze after fn-id))]
     (when-not (and (= :available (:status (input/call-with-types after #(structured/project-analysis graph))))

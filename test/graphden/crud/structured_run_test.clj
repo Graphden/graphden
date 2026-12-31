@@ -5,6 +5,8 @@
     [graphden.auth.provider :as auth]
     [graphden.crud.fn-execution :as fn-execution]
     [graphden.crud.structured-authoring :as authoring]
+    [graphden.crud.structured-input :as structured]
+    [graphden.crud.structured-input-bind :as bind]
     [graphden.crud.structured-run :as run]
     [graphden.input.access :as access]
     [graphden.input.read-view :as view]
@@ -288,3 +290,38 @@
     (is (#'authoring/extension-contract? ctx frozen parent))
     (is (run/authorable-package-root? ctx frozen parent))
     (is (nil? (:runnable (run/editor-input ctx frozen parent))))))
+
+
+(defn- test-child!
+  [storage parent attributes]
+  (let [record (:input-type-fn-id (sp/read-entity storage :fn parent))]
+    (binding [access/*offline?* true]
+      (:id (sp/create-entity storage :fn (merge {:name (str "probe-" (random-uuid))
+                                                 :parent-ids [parent] :input-type-fn-id record}
+                                                attributes))))))
+
+
+(deftest effect-drift-remains-inspectable-without-a-run-offer
+  (let [{:keys [storage ctx]} golden/*bootstrap*
+        parent (ids/fn-id "core.system" :env)
+        owner (test-child! storage parent {:expects-effects []})
+        frozen (view/collect storage owner (constantly nil))
+        display (:input (structured/read-subtree-input storage owner ctx true))
+        row (bind/checked-row ctx frozen {:fn-id owner :path [:name] :value "EXAMPLE"} (random-uuid))]
+    (is (= :available (:status display)))
+    (is (= #{:env} (:computed-effects display)))
+    (is (not (:run-available display)))
+    (is (= "EXAMPLE" (:value row)))
+    (is (nil? (:runnable (run/editor-input ctx (assoc-in frozen [:bindings (:id row)] row) owner))))))
+
+
+(deftest a-referenced-function-may-still-need-a-callback
+  (let [{:keys [storage ctx]} golden/*bootstrap*
+        parent (ids/fn-id "core.strings" :str-join)
+        target (ids/fn-id "core.hof" :map)
+        owner (test-child! storage parent {})
+        frozen (view/collect-roots storage [owner target] (constantly nil))
+        row (bind/checked-row ctx frozen {:fn-id owner :path [:coll] :ref-fn-id target} (random-uuid))
+        edited (assoc-in frozen [:bindings (:id row)] row)]
+    (is (= target (:ref-fn-id row)))
+    (is (nil? (:runnable (run/editor-input ctx edited owner))))))

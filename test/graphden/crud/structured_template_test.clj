@@ -193,3 +193,22 @@
     (is (nil? (inspect graph (assoc failure :code :invalid-obligation))))
     (is (::run/open-callback? (inspect (dissoc graph :obligations)
                                        {:address source :code :supplied-callable-validation-required})))))
+
+
+(deftest deferred-reference-read-needs-the-exact-value-edge
+  (let [owner (random-uuid)
+        target (random-uuid)
+        id (random-uuid)
+        address [[owner []] [(random-uuid)]]
+        t [:list :any]
+        entry {:binding-id id :expression {:kind :ref :fn-id target} :expected-type t
+               :reference {:mode :value :actual-type t}}
+        edge {:from address :to [owner [id]] :binding-id id :target-fn-id target :mode :value}
+        graph {:fn-id owner :scopes {[] {:bindings {address entry}} [id] {:fn-id target}} :dependencies [edge]}
+        allowed? #(#'run/referenced-read? % address t)]
+    (is (allowed? graph))
+    (doseq [changed [(assoc graph :dependencies [])
+                     (assoc-in graph [:dependencies 0 :mode] :graph-callable)
+                     (assoc-in graph [:scopes [id] :fn-id] (random-uuid))
+                     (assoc-in graph [:scopes [] :bindings address :reference :actual-type] [:list :text])]]
+      (is (not (allowed? changed))))))

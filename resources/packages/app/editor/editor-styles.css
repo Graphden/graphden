@@ -2151,6 +2151,19 @@ body.gd-no-execute .execute-cancel-btn {
   background: var(--bg); color: var(--fg);
   outline: none; box-sizing: border-box; width: 100%;
 }
+.structured-list-tools:not([hidden]) {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  gap: 5px;
+  min-inline-size: 0;
+  margin: 0;
+  padding: 6px;
+  border: 1px solid var(--card-border);
+  border-radius: 4px;
+  font-size: 0.75rem;
+}
+.structured-list-tools [role="status"] { grid-column: 1 / -1; overflow-wrap: anywhere; }
+.structured-list-tools [role="status"]:empty { display: none; }
 .arg-value-edit-input:focus { box-shadow: 0 0 0 1px var(--fg) inset; }
 .arg-value-edit-buttons { display: flex; gap: 6px; justify-content: flex-end; }
 .arg-value-edit-btn {

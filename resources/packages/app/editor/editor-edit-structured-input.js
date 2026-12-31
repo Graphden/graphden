@@ -438,6 +438,7 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
     nullValue = storedNull, format = tagged || (taggedOnly && !setShape && !storedNull) ? 'tagged' : ''} = draft;
   const modeButtons = [];
   let formatControl;
+  let listTools;
   let nullOption;
   let scalar;
   let validate;
@@ -502,6 +503,10 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
           };
           formatControl.addEventListener('change', updatePlaceholder);
           updatePlaceholder();
+          if (listShape) {
+            listTools = structuredListControls(host, control, formatControl, shape[1], label);
+            modeButtons.push(listTools.box);
+          }
         }
       }
       if (!ref && !compound && !nullOption && !scalar && expectedType?.[0] === 'refine'
@@ -519,6 +524,10 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
           button.className = 'arg-value-edit-btn arg-value-edit-btn-secondary';
           button.textContent = caption;
           button.addEventListener('click', select);
+          if (listTools) {
+            const sync = () => { button.disabled = !!listTools.item.value; };
+            listTools.item.addEventListener('input', sync);
+          }
           modeButtons.push(button);
           host.appendChild(button);
         };
@@ -554,6 +563,10 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
       const previewEndpoint = API.api_structured_input_preview;
       const applyEndpoint = API.api_structured_input_apply;
       if (!previewEndpoint || !applyEndpoint) return {ok: false, error: 'Structured input editing is unavailable.'};
+      if (listTools?.item.value && !listTools.box.hidden) {
+        listTools.item.focus();
+        return {ok: false, error: 'Add the pending item or clear it before saving.'};
+      }
       const invalid = validate?.();
       if (invalid) return {ok: false, error: invalid};
       const command = {action, 'fn-id': fnId};
@@ -692,4 +705,83 @@ function structuredScalarControl(host, input, modes, caption, allowMissing = fal
       }
     },
   };
+}
+
+// Edit one list draft locally. The normal preview and version check still
+// apply to the entire binding, so concurrent edits cannot be overwritten.
+function structuredListControls(host, control, format, element, label) {
+  const box = document.createElement('fieldset');
+  box.className = 'structured-list-tools';
+  const legend = document.createElement('legend');
+  legend.textContent = 'List items';
+  const item = document.createElement('input');
+  const text = structuredRunValueKind(element) === 'text';
+  item.className = 'arg-value-edit-input';
+  item.setAttribute('aria-label', 'New item for ' + label);
+  item.placeholder = text ? 'Text' : 'JSON item, e.g. "text" or 42';
+  const position = document.createElement('input');
+  position.type = 'number';
+  position.min = '1';
+  position.className = 'arg-value-edit-input';
+  position.setAttribute('aria-label', 'Item number to remove');
+  position.placeholder = 'Item number';
+  const feedback = document.createElement('span');
+  feedback.setAttribute('role', 'status');
+  const read = () => {
+    if (!control.value.trim()) return {value: []};
+    const result = readStructuredValue(control, 'json');
+    return result.error || Array.isArray(result.value) ? result : {error: 'Enter a JSON array first.'};
+  };
+  function change(append) {
+    if (box.disabled || box.hidden || control.readOnly) return;
+    const {value, error} = read();
+    if (error) { feedback.textContent = error; return; }
+    if (append) {
+      const next = readStructuredValue(item, text ? 'text' : 'json');
+      if (next.error) { feedback.textContent = next.error; item.focus(); return; }
+      value.push(next.value);
+      item.value = '';
+      item.dispatchEvent(new Event('input', {bubbles: true}));
+    } else {
+      const index = Number(position.value) - 1;
+      if (!Number.isInteger(index) || index < 0 || index >= value.length) {
+        feedback.textContent = value.length ? 'Choose item 1 to ' + value.length + '.' : 'The list is empty.';
+        position.focus();
+        return;
+      }
+      value.splice(index, 1);
+      position.value = '';
+    }
+    fillStructuredText(control, JSON.stringify(value, null, 2));
+    control.dispatchEvent(new Event('input', {bubbles: true}));
+    feedback.textContent = (append ? 'Added. ' : 'Removed. ') + value.length
+      + (value.length === 1 ? ' item' : ' items') + ' in the draft.';
+    (append ? item : position).focus();
+  }
+  function button(caption, input, append) {
+    const action = document.createElement('button');
+    action.type = 'button';
+    action.className = 'arg-value-edit-btn arg-value-edit-btn-secondary';
+    action.textContent = caption;
+    action.addEventListener('click', () => change(append));
+    input.addEventListener('keydown', e => {
+      if (e.key === 'Enter' && !e.isComposing) { e.preventDefault(); change(append); }
+    });
+    box.appendChild(input);
+    box.appendChild(action);
+  }
+  box.appendChild(legend);
+  button('Add item', item, true);
+  button('Remove item', position, false);
+  box.appendChild(feedback);
+  host.appendChild(box);
+  const refresh = () => {
+    box.hidden = format.value === 'tagged';
+    feedback.textContent = '';
+  };
+  item.addEventListener('input', () => { format.disabled = !!item.value; });
+  format.addEventListener('change', refresh);
+  control.addEventListener('input', refresh);
+  refresh();
+  return {box, item};
 }

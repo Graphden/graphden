@@ -1,6 +1,7 @@
 (ns ^:integration graphden.packages.bundle-seals-test
   "Check occupancy and list continuation through the authenticated graph importer."
   (:require
+    [clojure.edn :as edn]
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.auth.provider :as auth]
     [graphden.input.authoring-principal :as principal]
@@ -68,3 +69,10 @@
     (is (not-any? fn-named [:bs-seed :bs-more]))
     (is (seq (sync! (addition :bs-seed :core.arithmetic/add :append-only [1 2]) more)))
     (is (every? fn-named [:bs-seed :bs-more]))))
+
+
+(deftest callback-map-and-sibling-execution-contracts-import-together
+  (let [definitions (:fns (edn/read-string (slurp "test/fixtures/platform/execution_editor.edn")))]
+    (is (seq (apply sync! definitions)))
+    (doseq [{:keys [name]} definitions]
+      (is (uuid? (:input-type-fn-id (fn-named name))) (str name)))))

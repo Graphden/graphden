@@ -99,7 +99,8 @@ async function candidate(page, name, compatible) {
     let source = fs.readFileSync(path.join(__dirname, '../../test/fixtures/platform/execution_editor.edn'), 'utf8')
       .replaceAll('user.execution-contract', namespace);
     for (const [name, unique] of Object.entries(names)) {
-      source = source.replace(new RegExp(':' + name + '(?=[\\s}\\]])', 'g'), ':' + unique);
+      source = source.replaceAll(':name :' + name + ' ', ':name :' + unique + ' ')
+        .replaceAll(':' + namespace + '/' + name + '\n', ':' + namespace + '/' + unique + '\n');
     }
     const imported = await page.request.post(BASE + '/api/import/graph?target=' + branch + '&create=true', {
       headers: {Authorization: 'Bearer ' + AUTH, 'Content-Type': 'application/edn'}, data: source, timeout: 120000,

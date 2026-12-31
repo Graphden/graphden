@@ -339,9 +339,11 @@
                        (when-not (or (rich/callable-shape? type) (rich/closed-callable-shape? type))
                          (reject! :unsupported-derived-configuration))
                        [(get-in source [:bind (first path)]) type]))
-        rows (concat (mapcat (comp types/inline-fn-type-rows-from-form second) assertions)
+        maps (filter format/callback-map? (map :type (vals (:configure source))))
+        rows (concat (mapcat types/inline-fn-type-rows-from-form maps)
+                     (mapcat (comp types/inline-fn-type-rows-from-form second) assertions)
                      (mapcat (comp types/inline-fn-type-rows-from-form :type) (vals (:alias-sources source))))]
-    {:rows (persisted/encode-rows rows names (:namespace source))
+    {:rows (persisted/encode-rows (distinct rows) names (:namespace source))
      :aliases (into {} (keep (fn [[form type]]
                                (when (and (vector? form) (= :project (first form)) (vector? (second form)))
                                  [(first (second form)) type]))) assertions)}))

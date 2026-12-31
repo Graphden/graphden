@@ -10,6 +10,7 @@
     [graphden.input.compile :as compile]
     [graphden.input.context :as input]
     [graphden.input.descriptor :as descriptor]
+    [graphden.input.format :as format]
     [graphden.input.ir :as ir]
     [graphden.input.migration :as migration]
     [graphden.input.read-view :as view]
@@ -307,20 +308,38 @@
   (and (callable-leaf? field) (= #{} (types/fn-effects type))))
 
 
+(defn- public-reads
+  "A root projection of exactly the public type reads the same unfilled
+   input. Private scopes, conversions and stored values are not aliases."
+  [{:keys [root-scope projections] :as analysis}]
+  (let [leaves (into {} (map (juxt :address :type)) (public-leaves analysis))]
+    (reduce (fn [reads {:keys [from source actual-type]}]
+              (if (and root-scope (= root-scope (first from) (first source))
+                       (some? actual-type) (= actual-type (leaves source))
+                       (or (types/fn-type? actual-type) (format/callback-map? actual-type)))
+                (assoc reads from actual-type)
+                reads))
+            leaves projections)))
+
+
 (defn- open-callback-analysis
-  "Only unfilled public inputs may still require validation. A check on
-   a stored binding or a private scope must never become an editing offer."
-  [{:keys [obligations] :as analysis}]
-  (let [leaves (public-leaves analysis)
-        by-address (into {} (map (juxt :address :type)) leaves)]
-    (if (and (seq obligations) (some callable-leaf? leaves)
-             (every? (fn [{:keys [id address expected-type additional-types kind trigger]}]
-                       (and address (= :value-type kind) (= :field-read trigger) (= [address kind trigger] id)
-                            (empty? additional-types) (some? expected-type)
-                            (= expected-type (get by-address address))))
-                     obligations))
-      (assoc analysis ::open-callback? true)
-      analysis)))
+  "Only unfilled public inputs may still require validation. An open
+   callback permits inspection, never invocation."
+  [{:keys [obligations] :as analysis} {:keys [address code]}]
+  (let [reads (public-reads analysis)
+        missing (reads address)]
+    (when (and (some callable-leaf? (public-leaves analysis))
+               (case code
+                 :supplied-callable-validation-required (types/fn-type? missing)
+                 :runtime-obligations-required (and (or (types/fn-type? missing) (format/callback-map? missing))
+                                                    (some #(= address (:address %)) obligations))
+                 false)
+               (every? (fn [{:keys [id address expected-type additional-types kind trigger]}]
+                         (and address (= :value-type kind) (= :field-read trigger) (= [address kind trigger] id)
+                              (empty? additional-types) (some? expected-type)
+                              (= expected-type (reads address))))
+                       obligations))
+      (assoc analysis ::open-callback? true))))
 
 
 (defn- inspect-input
@@ -332,13 +351,10 @@
     (try
       (assoc-in (compile/compile-prepared prepared) [:analysis :compiled-input?] true)
       (catch clojure.lang.ExceptionInfo e
-        (let [{:keys [type code]} (ex-data e)]
-          (if (and (= :input/compile-rejected type)
-                   (= :supplied-callable-validation-required code)
-                   (= :checked (:status analysis))
-                   (some callable-leaf? (public-leaves analysis)))
-            {:analysis (open-callback-analysis analysis)}
-            (throw e)))))))
+        (if-let [open (when (and (= :input/compile-rejected (:type (ex-data e))) (= :checked (:status analysis)))
+                        (open-callback-analysis analysis (ex-data e)))]
+          {:analysis open}
+          (throw e))))))
 
 
 (defn- public-surface

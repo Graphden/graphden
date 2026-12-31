@@ -238,7 +238,7 @@
   [ctx frozen roots]
   (let [graph (update frozen :bindings #(group-by :fn-id (vals %)))]
     (doseq [root roots]
-      (when-not (= :checked (:status (run/compiled-analysis ctx (view/collect-frozen root graph) root)))
+      (when-not (= :checked (:status (run/editor-analysis ctx (view/collect-frozen root graph) root)))
         (reject! :invalid-module)))))
 
 
@@ -257,7 +257,11 @@
 (defn- matches?
   [ctx storage groups]
   (let [roots (mapv :id (filter #(and (:name %) (seq (:parent-ids %))) (:fn groups)))
-        frozen (view/collect-roots storage roots (tenancy/browser-source-policy storage))
+        ;; A nested callable is persisted separately even when its enclosing
+        ;; collection embeds the signature without an FK to the callable.
+        ;; Verify these declarations under the same visibility policy.
+        declarations (into roots (keep #(when (:anonymous-hash %) (:id %))) (:fn groups))
+        frozen (view/collect-roots storage declarations (tenancy/browser-source-policy storage))
         owners (set (map :id (:fn groups)))
         members (mapcat #(get-in frozen [:members %]) owners)
         bindings (filter #(owners (:fn-id %)) (vals (:bindings frozen)))

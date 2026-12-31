@@ -1,19 +1,41 @@
 {:fns
- [{:name :pure-callback :namespace "user.execution-contract"
-   :parent :count
-   :args {:coll {:as :item :type :text}}
+ [{:name :pure-callback :namespace "user.execution-contract" :input-format 2
+   :parent :core.collections/count
+   :input {:coll {:type :any :description "Collection to size — map, list, string, or nil. Strings count by code point." :required true}
+           :item {:type :text :description nil :required false}}
+   :configure [[[:coll] {:type :text}]]
+   :bind [[:coll [:project [:item]]]]
    :lambda-params [:item]}
-  {:name :server-callback :namespace "user.execution-contract"
-   :parent :parse-int
-   :args {:s {:as :item}}
+  {:name :server-callback :namespace "user.execution-contract" :input-format 2
+   :parent :core.system/parse-int
+   :input {:s {:type :text :description "Text containing the integer literal, e.g. \"8081\"." :required true}
+           :item {:type :text :description nil :required false}}
+   :bind [[:s [:project [:item]]]]
    :lambda-params [:item]}
-  {:name :wrapper :namespace "user.execution-contract"
-   :parent :assoc
-   :args {:map {:as :handlers
-                :type [:map :keyword [:fn {:item :text} :int #{} [:execution-var E]]]}
-          :key {:value :submit}
-          :value {:as :handler
-                  :type [:fn {:item :text} :int #{} [:execution-var E]]}}}
-  {:name :browser-child :namespace "user.execution-contract" :parent :wrapper}
-  {:name :server-child :namespace "user.execution-contract" :parent :wrapper
-   :args {:handlers {:type [:map :keyword [:fn {:item :text} :int #{} #{:jvm-server}]]}}}]}
+  {:name :wrapper :namespace "user.execution-contract" :input-format 2
+   :parent :core.collections/assoc
+   :input {:map {:type :any :description "Map to update (nil treated as empty)." :required true}
+           :key {:type :any :description "Key to set." :required true}
+           :value {:type :any :description "Value to write." :required true}
+           :handlers {:type [:map :keyword [:fn {:item :text} :int #{} [:execution-var E]]] :description nil :required false}
+           :handler {:type [:fn {:item :text} :int #{} [:execution-var E]] :description nil :required false}}
+   :configure [[[:map] {:type [:map :keyword [:fn {:item :text} :int #{} [:execution-var E]]]}]
+               [[:value] {:type [:fn {:item :text} :int #{} [:execution-var E]]}]]
+   :bind [[:map [:project [:handlers]]] [:key [:value :submit]] [:value [:project [:handler]]]]}
+  {:name :browser-child :namespace "user.execution-contract" :input-format 2
+   :parent :user.execution-contract/wrapper
+   :input {:map {:type :any :description "Map to update (nil treated as empty)." :required true}
+           :key {:type :any :description "Key to set." :required true}
+           :value {:type :any :description "Value to write." :required true}
+           :handlers {:type [:map :keyword [:fn {:item :text} :int #{} [:execution-var E]]] :description nil :required false}
+           :handler {:type [:fn {:item :text} :int #{} [:execution-var E]] :description nil :required false}}
+   :bind []}
+  {:name :server-child :namespace "user.execution-contract" :input-format 2
+   :parent :user.execution-contract/wrapper
+   :input {:map {:type :any :description "Map to update (nil treated as empty)." :required true}
+           :key {:type :any :description "Key to set." :required true}
+           :value {:type :any :description "Value to write." :required true}
+           :handlers {:type [:map :keyword [:fn {:item :text} :int #{} [:execution-var E]]] :description nil :required false}
+           :handler {:type [:fn {:item :text} :int #{} [:execution-var E]] :description nil :required false}}
+   :configure [[[:handlers] {:type [:map :keyword [:fn {:item :text} :int #{} #{:jvm-server}]]}]]
+   :bind []}]}

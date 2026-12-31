@@ -123,7 +123,7 @@
         obligation {:id [address :value-type :field-read] :address address :kind :value-type
                     :trigger :field-read :expected-type t}
         graph {:public-input {:root {:fields [field]}} :obligations [obligation]}
-        inspect #'run/open-callback-analysis]
+        inspect #(#'run/open-callback-analysis % {:address address :code :supplied-callable-validation-required})]
     (is (::run/open-callback? (inspect graph)))
     (is (nil? (:compiled-input? (inspect graph))))
     (doseq [patch [{:address [[(random-uuid) []] []]} {:expected-type :any}
@@ -170,3 +170,26 @@
       (is (not (accepts? change))))
     (is (not (run/authorable-partial? frozen (assoc analysis :compiled-input? false))))
     (is (not (run/authorable-partial? {:bindings {:edge {:expression-kind "ref"}}} analysis)))))
+
+
+(deftest projected-callback-obligations-must-read-an-identical-public-type
+  (let [scope [(random-uuid) []]
+        source [scope [(random-uuid)]]
+        target [scope [(random-uuid)]]
+        t '[:fn {:item :text} :int #{} [:execution-var E]]
+        graph {:root-scope scope
+               :public-input {:root {:fields [{:kind :input-field :address source :type t}]}}
+               :projections [{:from target :source source :actual-type t}]
+               :obligations [{:id [target :value-type :field-read] :address target
+                              :kind :value-type :trigger :field-read :expected-type t}]}
+        failure {:address target :code :runtime-obligations-required}
+        inspect #'run/open-callback-analysis]
+    (is (::run/open-callback? (inspect graph failure)))
+    (is (nil? (:compiled-input? (inspect graph failure))))
+    (is (nil? (inspect (dissoc graph :projections) failure)))
+    (is (nil? (inspect (assoc-in graph [:projections 0 :actual-type] :any) failure)))
+    (is (nil? (inspect (assoc graph :root-scope [(random-uuid) []]) failure)))
+    (is (nil? (inspect graph (assoc failure :address source))))
+    (is (nil? (inspect graph (assoc failure :code :invalid-obligation))))
+    (is (::run/open-callback? (inspect (dissoc graph :obligations)
+                                       {:address source :code :supplied-callable-validation-required})))))

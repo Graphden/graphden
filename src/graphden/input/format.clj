@@ -1,6 +1,7 @@
 (ns graphden.input.format
   "Structured field types and V2 source declarations."
   (:require
+    [graphden.types.core :as types]
     [graphden.types.core.shapes :as shapes]))
 
 
@@ -75,11 +76,24 @@
     (and (not (map? type)) (collection-type? leaf-or-record? type))))
 
 
+(defn callback-map?
+  "Canonical callback maps carry an execution contract on each value.
+   Their structural type and its callable must both survive persistence."
+  [type]
+  (and (shapes/map-type? type)
+       (types/primitive? (shapes/map-key type))
+       (let [callback (shapes/map-val type)]
+         (and (shapes/fn-type? callback) (= 5 (count callback))
+              (callable-input-type? (partial collection-type? types/primitive?) (subvec callback 0 3))
+              (types/well-formed? callback)))))
+
+
 (defn configuration-type?
   "Type assertions retain collection/record schemas and explicit callable
    contracts. Declaration replay independently checks their stored type rows."
   [type]
-  (or (collection-with-record-leaves? keyword? type)
+  (or (callback-map? type)
+      (collection-with-record-leaves? keyword? type)
       (callable-input-type? (partial collection-with-record-leaves? keyword?) type)
       (and (map? type) (seq type) (every? simple-keyword? (keys type))
            (every? (partial collection-with-record-leaves? keyword?) (vals type)))))

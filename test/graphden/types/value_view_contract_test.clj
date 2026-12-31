@@ -151,7 +151,18 @@
 (deftest editor-wrapper-fixture-specializes-real-package-callbacks
   (let [definitions (:fns (edn/read-string (slurp "test/fixtures/platform/execution_editor.edn")))
         cb (fn [execution] [:fn {:item :text} :int #{} execution])]
-    (doseq [definition definitions] (checked! definition))
+    (let [[pure server wrapper browser server-child] definitions
+          handlers (get-in wrapper [:input :handlers :type])
+          handler (get-in wrapper [:input :handler :type])]
+      (is (= handler (last handlers)))
+      (checked! {:name (:name pure) :parent :count :args {:coll {:as :item :type :text}} :lambda-params [:item]})
+      (checked! {:name (:name server) :parent :parse-int :args {:s {:as :item}} :lambda-params [:item]})
+      (checked! {:name (:name wrapper) :parent :assoc
+                 :args {:map {:as :handlers :type handlers} :key {:value :submit}
+                        :value {:as :handler :type handler}}})
+      (checked! {:name (:name browser) :parent :wrapper})
+      (checked! {:name (:name server-child) :parent :wrapper
+                 :args {:handlers {:type (get-in server-child [:configure 0 1 :type])}}}))
     (is (= #{:browser-main :jvm-server} (:execution (registry/rich-type-of :pure-callback))))
     (is (= #{:jvm-server} (:execution (registry/rich-type-of :server-callback))))
     (is (= (cb [:execution-var 'E]) (get-in (registry/rich-type-of :wrapper) [:args :handler])))

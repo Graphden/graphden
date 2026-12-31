@@ -85,12 +85,12 @@
         (is (= [(:id row)] (preparation/create-records! {} [child]))))
       (with-redefs [authority/operations (constantly {})
                     inputs/authorized-call (fn [_ facts f]
-                                             (is (= {:operation :extend :phase :write :child stored} facts))
+                                             (is (= {:operation :editor-declarations :phase :write :children {(:id row) stored}} facts))
                                              (f))
-                    sp/create-entity (fn [_ entity data]
-                                       (is (= [:fn stored] [entity data]))
-                                       (is (= {(:id row) input} access/*package-input-types*))
-                                       data)]
+                    sp/create-entities (fn [_ entity data]
+                                         (is (= [:fn [stored]] [entity data]))
+                                         (is (= {(:id row) input} access/*package-input-types*))
+                                         data)]
         (is (= [(:id row)] (preparation/create-records! {} [child]))))
       (is (= [[] [] []] (collect stored nil)))
       (is (= graph (browser-input/check! installed graph)))
@@ -115,3 +115,25 @@
       (is (= :type-source-mismatch
              (try (cohort/create-declarations! nil {:binding [row]})
                   (catch clojure.lang.ExceptionInfo e (:reason (ex-data e)))))))))
+
+
+(deftest decorated-declarations-group-writes-and-scope-each-child
+  (let [input (random-uuid)
+        descriptor {:kind :fn :id input}
+        children (vec (repeatedly 5 #(hash-map :kind :fn :id (random-uuid) :input-type-fn-id input)))
+        slots (vec (repeatedly 7 #(hash-map :kind :slot :id (random-uuid))))
+        events (atom [])
+        storage {}
+        create! (fn [this entity rows]
+                  (let [{:keys [children operation]} (authority/current this)]
+                    (is (= :editor-declarations operation))
+                    (is (= (into {} (keep (fn [row] (when-let [t (:input-type-fn-id row)] [(:id row) t]))) rows)
+                           access/*package-input-types*))
+                    (is (= (filterv :input-type-fn-id rows) (vec (keep #(get children (:id %)) rows))))
+                    (swap! events conj [entity (count rows)])
+                    rows))]
+    (binding [source/*installed-inputs* {} sp/*max-batch-size* 3]
+      (with-redefs [authority/operations (constantly {}) browser-input/inherited? (constantly true) sp/create-entities create!]
+        (cohort/create-declarations! storage {:fn (conj children descriptor) :slot slots})))
+    (is (= [[:fn 1] [:fn 3] [:fn 2] [:slot 3] [:slot 3] [:slot 1]] @events))
+    (is (nil? (authority/current storage)))))

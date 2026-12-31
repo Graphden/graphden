@@ -171,23 +171,26 @@
 
 
 (defn create-declarations!
-  "Keep tenant grants scoped to a single child. In a standalone installation
-   bind only the independently checked identities in the current CRUD batch."
+  "Write checked identities through decorated batches. Admit each typed
+   child only within its batch, after the descriptors have been created."
   [storage groups]
   (when-not (and source/*installed-inputs*
                  (every? #{:fn :slot :fn-slot :input-binding} (keys groups)))
     (refuse! :type-source-mismatch))
-  (let [batch? (not (authority/operations (versioned/unwrap storage)))]
+  (let [decorated? (some? (authority/operations (versioned/unwrap storage)))
+        typed? (comp boolean :input-type-fn-id)]
     (doseq [entity [:fn :slot :fn-slot]
-            rows (partition-all (min 512 sp/*max-batch-size*) (sort-by (comp boolean :input-type-fn-id) (groups entity)))]
-      (if batch?
-        (let [types (into {} (keep (fn [row] (when-let [input (checked-input row)] [(:id row) input]))) rows)
-              created (binding [access/*package-input-types* types]
-                        (sp/create-entities storage entity (mapv #(dissoc % :kind) rows)))]
-          (when-not (= (mapv :id rows) (mapv :id created)) (refuse! :write-refused)))
-        (doseq [row rows]
-          (when-not (with-creation storage :write row #(sp/create-entity storage entity (dissoc row :kind)))
-            (refuse! :write-refused)))))))
+            group (partition-by typed? (sort-by typed? (groups entity)))
+            rows (partition-all (min 512 sp/*max-batch-size*) group)]
+      (let [types (into {} (keep (fn [row] (when-let [input (checked-input row)] [(:id row) input]))) rows)
+            data (mapv #(dissoc % :kind) rows)
+            write! #(binding [access/*package-input-types* types] (sp/create-entities storage entity data))
+            created (if decorated?
+                      (inputs/authorized-call storage {:operation :editor-declarations :phase :write
+                                                       :children (when (seq types) (into {} (map (juxt :id identity)) data))}
+                                              write!)
+                      (write!))]
+        (when-not (= (mapv :id rows) (mapv :id created)) (refuse! :write-refused))))))
 
 
 (defn prepare

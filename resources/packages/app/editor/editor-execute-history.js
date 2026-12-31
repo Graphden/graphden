@@ -80,7 +80,7 @@ function setHistorySecretsOnly(on) {
 // Post-swap action wiring — both selectors point at markers the
 // server fragment carries (`data-execution-id` on the row + the
 // Repeat button; `.execute-history-repeat-btn` for the click target).
-function bindHistoryActions(panel, fnEntity, resultHostEl, opts) {
+function bindHistoryActions(panel, resultHostEl, opts) {
   const onExpand = makeRowExpander(resultHostEl);
   panel.querySelectorAll('.execute-history-repeat-btn').forEach((btn) => {
     btn.addEventListener('click', async (e) => {
@@ -135,8 +135,7 @@ function bindHistoryActions(panel, fnEntity, resultHostEl, opts) {
       e.stopPropagation();
       const hash = btn.getAttribute('data-graph-hash') || '';
       setHistoryGraphHash(hash);
-      const fresh = await buildHistoryPanel(fnEntity, resultHostEl, {...opts, graphHash: hash});
-      if (!opts?.isCurrent || opts.isCurrent()) panel.replaceWith(fresh);
+      await opts.refresh({graphHash: hash, secrets: opts.secrets});
     });
   });
   // "Secret flows" chip — re-fetch the panel narrowed to (or widened
@@ -147,8 +146,7 @@ function bindHistoryActions(panel, fnEntity, resultHostEl, opts) {
       e.stopPropagation();
       const secrets = btn.getAttribute('data-secrets') !== '1';
       setHistorySecretsOnly(secrets);
-      const fresh = await buildHistoryPanel(fnEntity, resultHostEl, {...opts, secrets});
-      if (!opts?.isCurrent || opts.isCurrent()) panel.replaceWith(fresh);
+      await opts.refresh({secrets, graphHash: opts.graphHash});
     });
   });
 }
@@ -183,7 +181,7 @@ async function buildHistoryPanel(fnEntity, resultHostEl, opts) {
       for (const button of wrap.querySelectorAll('.execute-history-repeat-btn')) button.remove();
     }
     if (window.htmx?.process) window.htmx.process(wrap);
-    bindHistoryActions(wrap, fnEntity, resultHostEl, opts);
+    bindHistoryActions(wrap, resultHostEl, {...opts, secrets, graphHash});
     // A service fn's panel carries the «catch next request» block —
     // editor-debug.js polls it while a trap is armed.
     if (wrap.querySelector('.gd-run-trap') && typeof gdDebugTrapMounted === 'function') {

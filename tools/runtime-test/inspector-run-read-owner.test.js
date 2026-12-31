@@ -69,7 +69,11 @@ const panel = label => { const el = doc.createElement('div'); el.textContent = l
   assert.equal(input.value, 'retained draft');
   const runsHost = doc.getElementById('gd-insp-runs');
   histories[0].resolve(panel('initial history')); await flush();
-  runsHost.dispatch('gd-refresh-runs', {});
+  histories[0].options.refresh({secrets: true});
+  assert.equal(histories[1].options.secrets, true);
+  assert.equal(histories[1].options.isCurrent(), true, 'chip starts a fresh read after the initial panel finished');
+  histories[0].options.refresh({secrets: false});
+  assert.equal(histories.length, 2, 'retired chip cannot refresh a newer panel');
   runsHost.dispatch('gd-refresh-runs', {});
   const old = histories[1]; const newest = histories[2];
   assert.equal(old.options.isCurrent(), false, 'second visible refresh supersedes the first');

@@ -556,16 +556,21 @@ async function gdMountRunPane(fnId, {autofocus = true, isCurrent = () => true, c
   // gone). buildHistoryPanel binds Repeat / path / tree / row-expand
   // against this pane's resultHost.
   let historyGeneration = 0;
-  async function mountHistory() {
+  async function mountHistory(filters = {}) {
     if (!runsHost || !isCurrent()) return;
     const generation = ++historyGeneration;
-    const read = captureRead?.(runsHost, mountHistory);
+    const read = captureRead?.(runsHost, () => mountHistory(filters));
     if (read && !read.start) return;
     runsHost.textContent = '';
     runsHost.appendChild(renderSubmitSpinner('Loading runs…'));
     const panel = await buildHistoryPanel(fnEntity, resultHost, {
+      ...filters,
       signal: read?.signal,
       repeat,
+      // Filter changes start a new read after the previous one finished.
+      refresh: next => {
+        if (isCurrent() && generation === historyGeneration) return mountHistory(next);
+      },
       isCurrent: () => isCurrent() && generation === historyGeneration && (!read || read.current()),
     });
     // A slow fetch may resolve after the tab re-rendered — only land

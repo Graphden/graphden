@@ -189,16 +189,20 @@
 
 (deftest decorated-write-failure-rolls-back-and-does-not-publish-test
   (let [storage (:storage ga/*bootstrap*) a (fresh-fn) b (fresh-fn)
-        original pg-crud/create-entity calls (atom 0) published (atom [])]
-    (binding [pg-crud/*create-entity-override*
-              (fn [ds entity data fields]
-                (when (and (= entity :fn-version) (:deleted-at data) (= 2 (swap! calls inc)))
-                  (throw (ex-info "Denied physical write" {:type :authz/forbidden})))
-                (binding [pg-crud/*create-entity-override* nil]
-                  (original ds entity data fields)))]
+        written (atom []) published (atom [])]
+    (binding [pg-crud/*create-entities-override*
+              (fn [ds entity rows fields]
+                (let [created (binding [pg-crud/*create-entities-override* nil]
+                                (pg-crud/create-entities ds entity rows fields))]
+                  ;; Fail after the physical INSERT so the test proves rollback
+                  ;; of the complete batch, not just refusal before writing.
+                  (when (and (= entity :fn-version) (every? :deleted-at rows))
+                    (swap! written into (map :fn-id created))
+                    (throw (ex-info "Denied physical write" {:type :authz/forbidden})))
+                  created))]
       (with-redefs [registry/unregister-rich-type! (fn [& args] (swap! published conj args))]
         (is (= :authz/forbidden (refusal #(delete! [a b]))))))
-    (is (= 2 @calls))
+    (is (= (frequencies [(:id a) (:id b)]) (frequencies @written)))
     (is (= [] @published))
     (is (= #{(:id a) (:id b)} (set (keys (sp/read-entities storage :fn [(:id a) (:id b)])))))))
 

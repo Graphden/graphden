@@ -173,7 +173,7 @@
    publishing inside the transaction would leak state on rollback."
   [ctx receipts]
   (let [receipts (parse-receipts {:functions receipts})]
-    (shield/run!
+    (shield/run-bulk!
       (fn []
         (let [storage (request/require-storage ctx)
               _ (tx/assert-owns-commit! storage)

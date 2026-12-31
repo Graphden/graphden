@@ -161,3 +161,26 @@
         (is (= [true] (mapv :value-present inputs)))
         (is (= [nil] (mapv :value inputs))))
       (finally (sp/close storage)))))
+
+
+(deftest batched-function-tombstones-preserve-input-and-branch-boundaries
+  (let [storage (setup/create-versioned-test-storage)
+        base (vs/unwrap storage)
+        parent (:id (sp/create-entity storage :fn {:name "batch-parent"}))
+        input (:id (sp/create-entity storage :fn {:name "batch-input"}))
+        child (:id (sp/create-entity storage :fn {:name "batch-child" :parent-ids [parent]}))
+        _ (binding [access/*package-input-types* {child input}]
+            (sp/update-entity storage :fn child {:input-type-fn-id input}))
+        branch (vs/switch-branch storage (:id (vs/create-branch! storage "batch-delete")))]
+    (binding [vs/*tombstone-delete?* true]
+      (is (= 2 (sp/delete-entities branch :fn [child parent child (random-uuid)])))
+      (is (zero? (sp/delete-entities branch :fn [child parent]))))
+    (is (empty? (sp/read-entities branch :fn [child parent])))
+    (is (= input (:input-type-fn-id (sp/read-entity storage :fn child))))
+    (let [versions (sp/query-entities base :fn-version {:branch-id (:branch-id branch)})
+          by-owner (into {} (map (juxt :fn-id identity)) versions)]
+      (is (= 2 (count versions)))
+      (is (= #{child parent} (set (keys by-owner))))
+      (is (every? :deleted-at versions))
+      (is (apply = (map :deleted-at versions)) "both tombstones belong to one batch")
+      (is (= input (:input-type-fn-id (by-owner child)))))))

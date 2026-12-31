@@ -54,6 +54,7 @@
     [graphden.versioning.storage.resolution :as res]
     [graphden.versioning.storage.source-projection :as source-projection]
     [graphden.versioning.storage.stamp :as stamp]
+    [graphden.versioning.storage.tombstones :as tombstones]
     [graphden.versioning.storage.uniqueness :as uniq])
   (:import
     (java.time
@@ -1051,6 +1052,12 @@
                              (cond
                                (not (res/versioned-entity? entity-name))
                                (sp/delete-entities base-storage entity-name ids)
+
+                               (and *tombstone-delete?* (= entity-name :fn)
+                                    (not (satisfies? writer/GraphWriterScope base-storage))
+                                    (tx/datasource base-storage)
+                                    (nil? (input-authority/operations base-storage)))
+                               (tombstones/delete-functions! base-storage branch-id ids)
 
                                *tombstone-delete?*
                                (count (filterv #(tombstone-version! base-storage entity-name % branch-id) ids))

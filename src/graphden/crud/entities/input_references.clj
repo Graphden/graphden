@@ -51,6 +51,19 @@
             linked [[:slot :type-fn-id] [:fn :return-type-fn-id] [:fn :base-fn-id] [:fn :element-fn-id]])))
 
 
+(defn delete-authorized!
+  "After per-identity authorization, let the versioned writer group its
+   own tombstones. Keep decorated deletion guards on every other stack."
+  [storage ids]
+  (when (seq ids)
+    (if (and versioned/*tombstone-delete?* (versioned/versioned-storage? storage))
+      (when-not (= (count ids) (sp/delete-entities storage :fn (vec ids)))
+        (deny!))
+      (doseq [id ids]
+        (when-not (sp/delete-entity storage :fn id)
+          (deny!))))))
+
+
 (defn retire-inputs!
   "After owner tombstones, resolve generated declarations together. Preserve
    shared and inherited inputs and authorize each actual removal separately."
@@ -66,8 +79,8 @@
                                       (and row (nil? (:name row)) (empty? (:parent-ids row))
                                            (= (:namespace-id owner) (:namespace-id row))
                                            (= (:org-id owner) (:org-id row)))))) batch)
-            used (when (seq ids) (retained-inputs storage ids))]
-        (doseq [id ids :when (not (contains? used id))]
-          (writer/assert-write-authorized! storage :fn (get rows id) id)
-          (when-not (sp/delete-entity storage :fn id)
-            (deny!)))))))
+            used (when (seq ids) (retained-inputs storage ids))
+            unused (remove #(contains? used %) ids)]
+        (doseq [id unused]
+          (writer/assert-write-authorized! storage :fn (get rows id) id))
+        (delete-authorized! storage unused)))))

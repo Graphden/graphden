@@ -129,11 +129,7 @@
         ids (set (keys rows))]
     (when (seq ids)
       (binding [versioned/*tombstone-delete?* true]
-        (doseq [id ids]
-          ;; Keep actual decorated per-identity authorization and branch/merge
-          ;; guards. A no-op/refusal after validation rolls back the WHOLE set.
-          (when-not (sp/delete-entity storage :fn id)
-            (refuse! :authz/forbidden)))
+        (input-refs/delete-authorized! storage ids)
         (input-refs/retire-inputs! storage (vals rows))))
     {:rows rows
      :result {:deleted (filterv ids (mapv :id receipts))

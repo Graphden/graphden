@@ -131,7 +131,6 @@ async function clickInspectorComment(page) {
     await page.waitForSelector('.branch-row-propose.on[data-propose-branch="tutorial-feature"]',
       {timeout: 30000, state: 'attached'});   // inside the closed ⋯ menu
     await waitTourTitle(page, 'Read the proposal', 150000);
-    await filterAndSelect(page, 'review-demo', 'review-demo');
     const holdInitialComments = process.env.GRAPHDEN_COMMENT_RELOAD_PROOF === '1';
     const heldComments = [];
     let commentReads = 0;
@@ -148,6 +147,7 @@ async function clickInspectorComment(page) {
       });
     }
     await compareBranchViaChip(page, 'tutorial-feature');
+    await filterAndSelect(page, 'review-demo', 'review-demo');
     await waitTourTitle(page, 'Comment on this function', 150000);
     await clickInspectorComment(page);
     if (holdInitialComments) console.log('[composer trace] opened', await page.locator('#gd-diff-insp textarea').count(), 'reads', commentReads);

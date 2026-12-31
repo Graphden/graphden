@@ -226,6 +226,15 @@
     :else (values/contract t)))
 
 
+(defn- json-result?
+  [{:keys [compiled-input? status closures scopes]}]
+  (and compiled-input? (= :checked status) (empty? closures)
+       (every? (fn [{:keys [signature]}]
+                 (not-any? #(types/type-any? (some-fn types/marker-type? types/secret-type?) %)
+                           (cons (:return signature) (vals (:args signature)))))
+               (vals scopes))))
+
+
 (defn- configured-data-return
   "Check public arguments and the projected result separately. Hiccup
    intermediates stay on the JVM even when the caller provides data. Keep
@@ -246,7 +255,10 @@
 
       (every? #(= #{} (get-in % [:signature :effects])) (vals (:scopes analysis)))
       (cond
-        (and closed? (= [:map :any :any] result)) (validator/checked-type result)
+        (or (and (= :jsonb result) (json-result? analysis))
+            (and closed? (= [:map :any :any] result)))
+        (validator/checked-type result)
+
         (and (types/list-type? result) (empty? (:closures analysis))) (values/contract result)
         (types/record-type? result) (projected-field (validator/checked-type result))
         ;; A closed pure composition may consume heterogeneous values inside
@@ -493,7 +505,10 @@
      :declared-effects (into #{} (mapcat #(get-in % [:signature :effects])) (vals (:scopes analysis)))
      :invoke (executor/named-input-closure
                (fn [args context]
-                 (values/project-jvm result-type (invoke args context)))
+                 (let [result (values/project-jvm result-type (invoke args context))]
+                   (when (and (= :jsonb result-type) (not (wire-values/json-data? result)))
+                     (throw (ex-info "Invalid JSON result" {:type :execution-error/type-mismatch})))
+                   result))
                (mapv :name (get-in surface [:root :fields])))
      :surface surface
      :free-slots (free-slots surface)}))

@@ -142,7 +142,8 @@
              args formats))
 
 
-(defn- json-data?
+(defn json-data?
+  "Check a bounded value for plain JSON data and unambiguous object keys."
   [value]
   (cond
     (vector? value) (every? json-data? value)

@@ -8,6 +8,24 @@
     [graphden.packages.records.ids :as ids]))
 
 
+(deftest pure-json-results-are-bounded-and-unambiguous
+  (let [signature {:execution #{:jvm-server} :effects #{} :return :jsonb}
+        graph {:compiled-input? true :status :checked :public-input {:root {:type {:string :text}}}
+               :scopes {[] {:signature signature :signature-source {:root-entry signature}}}}
+        execute (fn [model result]
+                  (let [plan (#'run/prepare-run {} {:analysis model :invoke (constantly result)})]
+                    ((:invoke plan) {:string "input"} {})))]
+    (doseq [result [nil false 1 "text" {:rows [false nil {"title" "ok"}]}]]
+      (is (= result (execute graph result))))
+    (doseq [invalid [{:name true "name" false} {:value (random-uuid)} [(Object.)] [Double/NaN]]]
+      (is (thrown? clojure.lang.ExceptionInfo (execute graph invalid))))
+    (doseq [unsafe [(assoc graph :status :unknown)
+                    (assoc-in graph [:scopes [] :signature :effects] #{:db})
+                    (assoc-in graph [:scopes [] :signature :args] {:key [:secret :text]})
+                    (assoc-in graph [:scopes [:secret] :signature] (assoc signature :return [:secret :text]))]]
+      (is (thrown? clojure.lang.ExceptionInfo (execute unsafe {})) (pr-str unsafe)))))
+
+
 (deftest open-selectors-require-pure-matching-input-and-result-variables
   (let [template? (fn [args result effects]
                     (#'run/parameter-template?

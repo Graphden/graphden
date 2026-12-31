@@ -218,6 +218,13 @@
                  (some #(when (= (str id) (:id %)) (:structured-input %))
                        (:fns (json/parse-string (:body response) true)))))]
     (let [projected (view child)] (is (true? (:run-available projected)) (pr-str projected)))
+    (let [parse (ids/fn-id "core.system" :parse-json)
+          data {:items [false nil 3]}
+          parsed (post parse {:string (json/generate-string data)})
+          broken (post parse {:string "not json"} {:persist? true})]
+      (is (= data (:result parsed)) (pr-str parsed))
+      (is (= "failed" (:status broken)) (pr-str broken))
+      (is (some? (:execution-id broken))))
     (is (= -2 (:result (post ceil {:number -2.3}))))
     (is (= -3 (:result (post child {:number -2.3}))))
     (when (= "1" (System/getenv "GD_STRUCTURED_RUN_PLAYWRIGHT"))

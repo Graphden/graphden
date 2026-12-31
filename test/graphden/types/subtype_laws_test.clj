@@ -155,3 +155,18 @@
   (testing "both sound orientations still unify"
     (is (t/unified? (t/unify [:map :keyword :int] {:a :int})))
     (is (t/unified? (t/unify {:a :int} [:map :keyword :int])))))
+
+
+(deftest empty-collections-do-not-pin-shared-element-variables
+  (doseq [kind [:list :set]]
+    (let [generic [kind 'a]
+          empty-type [kind :never]]
+      (is (= {} (t/unify generic empty-type {})))
+      (is (= {} (t/unify empty-type generic {})))
+      (doseq [element [:int :text :bool]]
+        (let [bound (t/unify 'a element {})]
+          (is (= bound
+                 (t/unify generic empty-type bound)
+                 (t/unify 'a element (t/unify generic empty-type {})))))
+        (is (= {'a element} (t/unify generic [kind element] {}))))))
+  (is (= {'a :never} (t/unify 'a :never {}))))

@@ -1983,7 +1983,13 @@
          subst
          (and (fn-type? a) (fn-type? b))         (unify-fn a b subst)
          (and (element-collection? a) (element-collection? b) (= (first a) (first b)))
-         (unify (second a) (second b) subst)
+         ;; An empty collection contributes no element evidence. Pinning
+         ;; a shared variable to bottom here would make the next input
+         ;; depend on binding iteration order. A bare divergent expression
+         ;; still binds to bottom in the variable arms above.
+         (if (or (= :never (second a)) (= :never (second b)))
+           subst
+           (unify (second a) (second b) subst))
          ;; List-expected × tuple-actual ONLY — mirrors the subtype
          ;; rule `[:tuple …] ⊆ [:list E]`: every tuple position
          ;; unifies against the list elem, so a `[:list a]` slot

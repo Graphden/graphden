@@ -22,14 +22,14 @@
 
 
 (defn- native-arguments
-  [frame scope paths]
+  [frame scope paths addresses]
   ;; The outer plain map is essential: defbase resolves each OUTER thunk
   ;; once. Passing a record view here would double-force Atom/Delay/thunk
   ;; values produced by a reference. Nested record values remain opaque.
   (let [{:keys [present cells ir]} frame
         closures (:closures ir)]
     (reduce-kv (fn [args name path]
-                 (let [address [scope path]]
+                 (let [address (if addresses (get addresses name) [scope path])]
                    (if (get present address)
                      (let [cell (get cells address)]
                        ;; Construct a worker callable here. Captures stay lazy.
@@ -56,7 +56,7 @@
                                (let [address [scope path]]
                                  [name (delay (when (get (:present frame) address)
                                                 @(get (:cells frame) address)))]))) argument-paths)
-               (native-arguments frame scope argument-paths))
+               (native-arguments frame scope argument-paths (::addresses descriptor)))
         captured (get (::raw-ring/captured-keys (:ir frame)) scope)
         args (if (and captured (contains? (:supplied frame) captured)) (dissoc args :secondary) args)
         fallback (get (::raw-ring/captured-fallbacks (:ir frame)) scope)
@@ -468,10 +468,27 @@
       plan scopes)))
 
 
+(defn- index-callback-arguments
+  "Reuse the expression keys when invoking the same scopes for many items."
+  [{:keys [frame-layouts root-scope expressions] :as plan}]
+  (let [owners (into #{} (mapcat :scopes) (vals (dissoc frame-layouts root-scope)))]
+    (reduce (fn [m owner]
+              (let [arguments (get-in m [:scopes owner :argument-paths])]
+                (if (seq arguments)
+                  (assoc-in m [:scopes owner ::addresses]
+                            (update-vals arguments
+                                         (fn [path]
+                                           (let [address [owner path]]
+                                             (if-let [entry (find expressions address)] (key entry) address)))))
+                  m)))
+            plan owners)))
+
+
 (defn with-ui-boundaries
   "Identify one-shot body readers and typed form outputs once per plan."
   [plan analysis]
   (cond-> (form-boundaries (tuple-keys plan analysis) analysis)
+    (seq (:closures plan)) index-callback-arguments
     (seq (:closures plan))
     (update :frame-layouts
             (fn [layouts]

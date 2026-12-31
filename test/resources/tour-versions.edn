@@ -12,7 +12,7 @@
  "computed-record-and-callback" {:version 3, :steps "aff5e3ec83e4938d46772f0462bc9cabe1926de7"}
  "custom-script-escape-hatch" {:version 3, :steps "294e374b9aeccffc30e06a383d8ff6d447a7431b"}
  "debugging-traces" {:version 4, :steps "ed87a1b094277cb2a0df637ba6d48536563f0117"}
- "distributing-packages" {:version 3, :steps "beec269e7daa60d31199583f2ad6e356de0663c6"}
+ "distributing-packages" {:version 3, :steps "9e8ad0e9e077965c475ef3ecfa7ab213aa6e6e8b"}
  "effects-and-secrets" {:version 4, :steps "9184bd0047cb0fc1850c38b677fd6e59a936b3f4"}
  "errors-and-diagnostics" {:version 2, :steps "a0c1273f7a7262613b700850dd731e9f58a11931"}
  "executing-a-fn" {:version 4, :steps "671802eafef3f371489b2dc2cf6b6cd9459b3971"}
@@ -28,7 +28,7 @@
  "marketplace-themes-keymaps" {:version 5, :steps "ff4b47d72f3fb31d0e396d174f34a6ce16a67f69"}
  "optional-input-default" {:version 3, :steps "91dec76ac2acd333549cda99436a5966fbd12297"}
  "optional-required-sealed" {:version 7, :steps "1b0748b05522837c945c5fe85ed39bb1a46818df"}
- "package-lifecycle" {:version 2, :steps "9898648483bb0cb69a8819adfb876ed5c90e9e40"}
+ "package-lifecycle" {:version 2, :steps "a37da5013d4e4b6f73eeea923aafd6c6fc06b202"}
  "packages" {:version 2, :steps "13f6fa503905606dbd96b4ccf04be37c9686f167"}
  "parents-and-inheritance" {:version 5, :steps "91aec657d26703a02b9049e095cde939570c924f"}
  "plans-and-tiers" {:version 2, :steps "b51827c07242ca0d9d785164f5417ef0c6e44a6d"}

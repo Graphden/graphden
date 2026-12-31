@@ -92,7 +92,7 @@ Reads endpoint metadata from the service handle and adds the starting executor's
 :CUSTOM_ID: services/dependency-closure
 :FILE: src/graphden/storage/protocol/generic_constraints.clj
 :LINE: 122
-:MINS: 3.3
+:MINS: 3.4
 :END:
 
 Loads a referenced function's execution graph in one batch, then walks execution dependencies in memory for cycle detection. Identity-only references are excluded because naming a service does not execute it. Constraint-vector type names are resolved during traversal.

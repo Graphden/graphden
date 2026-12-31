@@ -158,13 +158,13 @@ Records the exact lease, handler, namespace, branch, lesson session, and princip
 :PROPERTIES:
 :CUSTOM_ID: editor/applyInheritancePreview
 :FILE: resources/packages/app/editor/editor-inheritance-api.js
-:LINE: 45
+:LINE: 46
 :MINS: 1.4
 :END:
 
 Inheritance changes use an authoritative preview followed by one atomic apply. The browser confirms the exact orphan binding IDs and echoes the snapshot digest; a stale request never silently accepts a refreshed deletion set. Parent-edge variation creates a sibling source and reparents the target, preserving its own composition. All consumers of that target in the branch see the change; the original source stays unchanged. The graph partial owns availability and scope wording. See [[file:../../../docs/tutorial/07-optional-required-sealed.md][lesson 7]].
 
-- source :: [[file:../../../resources/packages/app/editor/editor-inheritance-api.js::async function applyInheritancePreview(preview, beforeApply) {][resources/packages/app/editor/editor-inheritance-api.js:45]]
+- source :: [[file:../../../resources/packages/app/editor/editor-inheritance-api.js::async function applyInheritancePreview(preview, beforeApply) {][resources/packages/app/editor/editor-inheritance-api.js:46]]
 
 * 13. pickerArrange
 :PROPERTIES:
@@ -183,13 +183,13 @@ Orders function-picker candidates without accessing the [[file:glossary.org::#te
 :PROPERTIES:
 :CUSTOM_ID: editor/export-plan
 :FILE: src/graphden/executor/browser_plan.clj
-:LINE: 418
+:LINE: 425
 :MINS: 2.7
 :END:
 
 The ordinary account menu, function picker and Explorer navigation trail use bundled graph plans for their local state or markup. This exporter resolves inheritance, bindings, and renames on the server and emits an ID-based plan for supported primitives; the browser does not resolve graph names itself. Shipped plans are generated during development. The generic editable-graph export takes a whole snapshot and remains unavailable under tenancy. Personal components instead use ~graphden.editor.components/export-resolved~, which authorizes every source dependency and exports only a bounded component plan. See the [[file:../../../resources/packages/app/ui-preview/README.md][graph-backed UI contract]].
 
-- source :: [[file:../../../src/graphden/executor/browser_plan.clj::(defn export-plan][src/graphden/executor/browser_plan.clj:418]]
+- source :: [[file:../../../src/graphden/executor/browser_plan.clj::(defn export-plan][src/graphden/executor/browser_plan.clj:425]]
 - see also :: [[file:executor.org::#executor/build-lookups][build-lookups]], [[file:editor.org::#editor/createRuntime][createRuntime]]
 - referenced from :: [[file:editor.org::#editor/export-current][export-current]]
 
@@ -422,13 +422,13 @@ The current root card opens the server's remaining input projection in the exist
 :PROPERTIES:
 :CUSTOM_ID: editor/openStructuredInputPopover
 :FILE: resources/packages/app/editor/editor-edit-structured-input.js
-:LINE: 370
-:MINS: 12.5
+:LINE: 387
+:MINS: 12.6
 :END:
 
 Uses the shared inline popover to bind, edit, remove or rename an input confirmed by the current subtree. Edit preloads the stored literal or function reference. The field type determines which JSON values need wire tags. Edit and removal compare the displayed version with the preview. The editor repeats the command with its preview basis, then reloads the graph. A refused proposal keeps the draft in the popover.
 
-- source :: [[file:../../../resources/packages/app/editor/editor-edit-structured-input.js::function openStructuredInputPopover(anchorEl, target, action, field, draft = {}) {][resources/packages/app/editor/editor-edit-structured-input.js:370]]
+- source :: [[file:../../../resources/packages/app/editor/editor-edit-structured-input.js::function openStructuredInputPopover(anchorEl, target, action, field, draft = {}) {][resources/packages/app/editor/editor-edit-structured-input.js:387]]
 - see also :: [[file:editor.org::#editor/appendStructuredInputStrip][appendStructuredInputStrip]], [[file:crud.org::#crud/with-plan][with-plan]], [[file:editor.org::#editor/loadGraphData][loadGraphData]]
 - same file :: [[file:editor.org::#editor/structuredJsonCommand][structuredJsonCommand]], [[file:editor.org::#editor/structuredJsonDraft][structuredJsonDraft]], [[file:editor.org::#editor/structuredScalarControl][structuredScalarControl]]
 - referenced from :: [[file:editor.org::#editor/structuredJsonCommand][structuredJsonCommand]], [[file:editor.org::#editor/structuredScalarControl][structuredScalarControl]], [[file:editor.org::#editor/loadGraphData][loadGraphData]]
@@ -467,13 +467,13 @@ Reopen a saved record with a UUID and a map of text headers. The editor displays
 :PROPERTIES:
 :CUSTOM_ID: editor/structuredScalarControl
 :FILE: resources/packages/app/editor/editor-edit-structured-input.js
-:LINE: 605
+:LINE: 625
 :MINS: 3.8
 :END:
 
 The value selector distinguishes text from a keyword with the same spelling. Try ~:demo/name~ in both modes and compare the payloads. Null supplies a value, while Omit leaves the field out of the request. Restoring a draft restores both the selected mode and the text.
 
-- source :: [[file:../../../resources/packages/app/editor/editor-edit-structured-input.js::function structuredScalarControl(host, input, modes, caption, allowMissing = false) {][resources/packages/app/editor/editor-edit-structured-input.js:605]]
+- source :: [[file:../../../resources/packages/app/editor/editor-edit-structured-input.js::function structuredScalarControl(host, input, modes, caption, allowMissing = false) {][resources/packages/app/editor/editor-edit-structured-input.js:625]]
 - see also :: [[file:editor.org::#editor/openStructuredInputPopover][openStructuredInputPopover]], [[file:editor.org::#editor/mountStructuredRunInputs][mountStructuredRunInputs]]
 - same file :: [[file:editor.org::#editor/openStructuredInputPopover][openStructuredInputPopover]], [[file:editor.org::#editor/structuredJsonCommand][structuredJsonCommand]], [[file:editor.org::#editor/structuredJsonDraft][structuredJsonDraft]]
 
@@ -551,13 +551,13 @@ Asks ~/api/value-form~ for a widget appropriate to the [[file:glossary.org::#ter
 :PROPERTIES:
 :CUSTOM_ID: editor/writeBindingFields
 :FILE: resources/packages/app/editor/editor-edit-modes.js
-:LINE: 585
+:LINE: 591
 :MINS: 3.1
 :END:
 
 Follow a user saving a literal input: this writer targets its function and slot, creating an own binding with POST or updating an existing one with PUT. ~authMutate~ sends the form body through ~authFetch~; ~editor-branch-context.js~ attaches the current branch to API requests. The public handler is composed in [[file:../../../resources/packages/web/crud-write/fns.edn][web/crud-write/fns.edn]]: parse, reject unsafe changes, apply the write, then invalidate and notify. Versioned storage records the change in that branch. Ordinary type diagnostics can accompany a successful save; structural or secret-flow violations reject it. The caller reloads rows and lookups, then layout and rendering show the new value. Use the reading route in [[file:../../../docs/devtour/README.md][setup]] to follow the whole round trip.
 
-- source :: [[file:../../../resources/packages/app/editor/editor-edit-modes.js::async function writeBindingFields(arg, fields, opts = {}) {][resources/packages/app/editor/editor-edit-modes.js:585]]
+- source :: [[file:../../../resources/packages/app/editor/editor-edit-modes.js::async function writeBindingFields(arg, fields, opts = {}) {][resources/packages/app/editor/editor-edit-modes.js:591]]
 - see also :: [[file:web.org::#web/write-rej][write-rej]], [[file:versioning.org::#versioning/VersionedStorage][VersionedStorage]], [[file:crud.org::#crud/type-check-fn-after-mutation!][type-check-fn-after-mutation!]], [[file:crud.org::#crud/notify-after-write!][notify-after-write!]], [[file:editor.org::#editor/buildLookups][buildLookups]], [[file:editor.org::#editor/fetchBackendLayout][fetchBackendLayout]]
 - same file :: [[file:editor.org::#editor/enterArgValueEditMode][enterArgValueEditMode]]
 - referenced from :: [[file:editor.org::#editor/enterArgValueEditMode][enterArgValueEditMode]]
@@ -566,13 +566,13 @@ Follow a user saving a literal input: this writer targets its function and slot,
 :PROPERTIES:
 :CUSTOM_ID: editor/gdEnterDiffMode
 :FILE: resources/packages/app/editor/editor-diff-mode.js
-:LINE: 524
+:LINE: 525
 :MINS: 2.7
 :END:
 
 Loads grouped differences for a selected comparison branch. Explorer badges, canvas highlights, field changes, [[file:glossary.org::#term/effect][effect]] changes, and review comments use this data; comparison-only functions appear as additional display rows. Reads and edits still target the current branch. The account, organization and branch stamp rejects late comparison replies after a context change; authentication change clears the mode. The comparison menu provides review and merge actions.
 
-- source :: [[file:../../../resources/packages/app/editor/editor-diff-mode.js::async function gdEnterDiffMode(otherBranch) {][resources/packages/app/editor/editor-diff-mode.js:524]]
+- source :: [[file:../../../resources/packages/app/editor/editor-diff-mode.js::async function gdEnterDiffMode(otherBranch) {][resources/packages/app/editor/editor-diff-mode.js:525]]
 - see also :: [[file:editor.org::#editor/mountDiffItem][mountDiffItem]], [[file:editor.org::#editor/selectDiffLens][selectDiffLens]]
 - referenced from :: [[file:editor.org::#editor/mountDiffItem][mountDiffItem]], [[file:editor.org::#editor/selectDiffLens][selectDiffLens]]
 
@@ -581,7 +581,7 @@ Loads grouped differences for a selected comparison branch. Explorer badges, can
 :CUSTOM_ID: editor/mountStructuredRunInputs
 :FILE: resources/packages/app/editor/editor-execute-inputs.js
 :LINE: 476
-:MINS: 3.8
+:MINS: 3.9
 :END:
 
 The Run pane builds named record inputs from the authorized residual descriptor for the selected root. An open callable field can offer a function picker that submits a reference for this invocation. The worker reauthorizes its target with the frozen source. Required fields surface a focused error before submission. Optional fields preserve the distinction between omission and explicit values such as false, null and empty text. In a text field Enter runs the function and Shift+Enter inserts a line break. Repeat preserves the original line endings until the text changes. A bound callback can expose remaining named fields while its caller supplies the invocation value. The computed greeting lesson uses this distinction to change the callback mark between runs. Both structured and legacy forms submit through the same execution handler. Structured Repeat matches the saved run's identity and branch source fingerprint with a fresh authorized subtree before restoring any fields.
@@ -595,13 +595,13 @@ The Run pane builds named record inputs from the authorized residual descriptor 
 :PROPERTIES:
 :CUSTOM_ID: editor/makeStructuredRepeat
 :FILE: resources/packages/app/editor/editor-execute-inputs.js
-:LINE: 549
+:LINE: 552
 :MINS: 2.0
 :END:
 
 Fetches a saved execution and a fresh subtree in parallel. Before restoring the inputs, compare the branch, graph hash and field IDs. A newer Repeat request, a change of selection or typing into the form can supersede the pending response.
 
-- source :: [[file:../../../resources/packages/app/editor/editor-execute-inputs.js::function makeStructuredRepeat(fnId, descriptor, form, current) {][resources/packages/app/editor/editor-execute-inputs.js:549]]
+- source :: [[file:../../../resources/packages/app/editor/editor-execute-inputs.js::function makeStructuredRepeat(fnId, descriptor, form, current) {][resources/packages/app/editor/editor-execute-inputs.js:552]]
 - see also :: [[file:editor.org::#editor/mountStructuredRunInputs][mountStructuredRunInputs]], [[file:editor.org::#editor/submitExecution][submitExecution]]
 - same file :: [[file:editor.org::#editor/mountStructuredRunInputs][mountStructuredRunInputs]]
 
@@ -609,13 +609,13 @@ Fetches a saved execution and a fresh subtree in parallel. Before restoring the 
 :PROPERTIES:
 :CUSTOM_ID: editor/submitExecution
 :FILE: resources/packages/app/editor/editor-execute.js
-:LINE: 254
+:LINE: 249
 :MINS: 6.6
 :END:
 
 The selected card's Run button delegates to the existing Inspector Run owner; it does not create another execution form. That form resolves typed inputs, keeps [[file:glossary.org::#term/effect][effect acknowledgement]] visible, and submits through this shared function. History, Trace path and Capture values are independent request options. Capture values requires tracing and explicit cost consent; cancelling consent clears that option. The submitted function UUID and generation identify this run. A new submission stops the previous poll, clears its result identity and ignores late replies; changing selection cannot relabel an earlier run. Pending runs use the same result host and cancellation path. Server execution checks remain authoritative.
 
-- source :: [[file:../../../resources/packages/app/editor/editor-execute.js::async function submitExecution(fnEntity, args, persist, trace, captureValues,][resources/packages/app/editor/editor-execute.js:254]]
+- source :: [[file:../../../resources/packages/app/editor/editor-execute.js::async function submitExecution(fnEntity, args, persist, trace, captureValues,][resources/packages/app/editor/editor-execute.js:249]]
 - see also :: [[file:crud.org::#crud/apply-execute][apply-execute]], [[file:executor.org::#executor/record-effect!][record-effect!]], [[file:editor.org::#editor/aggregatePathTrace][aggregatePathTrace]]
 - referenced from :: [[file:editor.org::#editor/mountStructuredRunInputs][mountStructuredRunInputs]], [[file:editor.org::#editor/makeStructuredRepeat][makeStructuredRepeat]], [[file:editor.org::#editor/aggregatePathTrace][aggregatePathTrace]]
 
@@ -703,26 +703,26 @@ Each server partial captures a latest-wins read token and exact native host. Tab
 :PROPERTIES:
 :CUSTOM_ID: editor/definitions
 :FILE: src/graphden/editor/component_templates.clj
-:LINE: 152
-:MINS: 2.2
+:LINE: 164
+:MINS: 2.1
 :END:
 
 Copies the fixed shipped theme, menu, picker, Recents, Inspector, Explorer, tutorial catalogue, passive canvas, value/type, inheritance and function metadata definitions into a fresh named namespace. An ordinary descriptor list selects component entry identities. Shared menu colors reference copied theme leaves; menu hover owns a local literal. Color wrappers retain the canonical color type and ordinary editor form. This is an advanced legacy compatibility path; Lesson 25 instead creates a small inherited menu child and captures its free theme input.
 
-- source :: [[file:../../../src/graphden/editor/component_templates.clj::(defn definitions][src/graphden/editor/component_templates.clj:152]]
+- source :: [[file:../../../src/graphden/editor/component_templates.clj::(defn definitions][src/graphden/editor/component_templates.clj:164]]
 - same file :: [[file:editor.org::#editor/selected-definitions][selected-definitions]]
 
 * 52. selected-definitions
 :PROPERTIES:
 :CUSTOM_ID: editor/selected-definitions
 :FILE: src/graphden/editor/component_templates.clj
-:LINE: 184
+:LINE: 194
 :MINS: 2.4
 :END:
 
 The retained legacy selective-copy compatibility path keeps only the chosen component and its owned reference closure. A new ordinary concat manifest references the previous authored manifest and the new descriptor list, preserving existing identities and edits. Legacy slots are adapted to descriptors without copying their bodies. Retained identities are outside the create-only receipt; group creation does not activate a theme.
 
-- source :: [[file:../../../src/graphden/editor/component_templates.clj::(defn selected-definitions][src/graphden/editor/component_templates.clj:184]]
+- source :: [[file:../../../src/graphden/editor/component_templates.clj::(defn selected-definitions][src/graphden/editor/component_templates.clj:194]]
 - same file :: [[file:editor.org::#editor/definitions][definitions]]
 
 * 53. apply!

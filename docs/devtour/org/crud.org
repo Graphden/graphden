@@ -50,13 +50,13 @@ Resolves the requested branch by UUID or name before writing. The resulting bran
 :PROPERTIES:
 :CUSTOM_ID: crud/read-input
 :FILE: src/graphden/crud/structured_input.clj
-:LINE: 686
+:LINE: 712
 :MINS: 1.0
 :END:
 
 Reads the selected v2 declaration and its reachable owners under one decorated branch snapshot and source policy. Bounded owner batches feed the existing analyzer. The graph subtree attaches only a viewer-safe projection to its root row.
 
-- source :: [[file:../../../src/graphden/crud/structured_input.clj::(defn read-input][src/graphden/crud/structured_input.clj:686]]
+- source :: [[file:../../../src/graphden/crud/structured_input.clj::(defn read-input][src/graphden/crud/structured_input.clj:712]]
 - see also :: [[file:types.org::#types/analyze-effective-input][analyze-effective-input]], [[file:editor.org::#editor/appendStructuredInputStrip][appendStructuredInputStrip]]
 - same file :: [[file:crud.org::#crud/rename-address][rename-address]]
 - referenced from :: [[file:crud.org::#crud/with-plan][with-plan]], [[file:editor.org::#editor/structuredInputDisclosure][structuredInputDisclosure]], [[file:editor.org::#editor/appendStructuredInputStrip][appendStructuredInputStrip]]
@@ -65,13 +65,13 @@ Reads the selected v2 declaration and its reachable owners under one decorated b
 :PROPERTIES:
 :CUSTOM_ID: crud/with-plan
 :FILE: src/graphden/crud/structured_input_bind.clj
-:LINE: 225
+:LINE: 233
 :MINS: 0.8
 :END:
 
 Preview and bind use the same decorated branch writer. It locks structured bindings before capturing a fresh authorized closure. The apply command compares the winning version basis, checks the proposed literal with the analyzer and inserts one row.
 
-- source :: [[file:../../../src/graphden/crud/structured_input_bind.clj::(defn- with-plan][src/graphden/crud/structured_input_bind.clj:225]]
+- source :: [[file:../../../src/graphden/crud/structured_input_bind.clj::(defn- with-plan][src/graphden/crud/structured_input_bind.clj:233]]
 - see also :: [[file:crud.org::#crud/read-input][read-input]], [[file:types.org::#types/analyze-effective-input][analyze-effective-input]]
 - referenced from :: [[file:crud.org::#crud/rename-address][rename-address]], [[file:crud.org::#crud/with-current-binding!][with-current-binding!]], [[file:crud.org::#crud/dispatch][dispatch]], [[file:editor.org::#editor/openStructuredInputPopover][openStructuredInputPopover]]
 
@@ -79,13 +79,13 @@ Preview and bind use the same decorated branch writer. It locks structured bindi
 :PROPERTIES:
 :CUSTOM_ID: crud/rename-address
 :FILE: src/graphden/crud/structured_input.clj
-:LINE: 312
+:LINE: 332
 :MINS: 1.3
 :END:
 
 Resolves the editor path to a stable address. A free field uses its public route. An occupied field uses the visible binding that owns the path. The metadata writer can change the label without changing which field receives the value.
 
-- source :: [[file:../../../src/graphden/crud/structured_input.clj::(defn rename-address][src/graphden/crud/structured_input.clj:312]]
+- source :: [[file:../../../src/graphden/crud/structured_input.clj::(defn rename-address][src/graphden/crud/structured_input.clj:332]]
 - see also :: [[file:crud.org::#crud/with-plan][with-plan]], [[file:types.org::#types/analyze-effective-input][analyze-effective-input]]
 - same file :: [[file:crud.org::#crud/read-input][read-input]]
 - referenced from :: [[file:crud.org::#crud/dispatch][dispatch]]
@@ -136,13 +136,13 @@ The MCP handler tests a command result and then reports success or failure. Thes
 :PROPERTIES:
 :CUSTOM_ID: crud/execute-presentation
 :FILE: src/graphden/crud/structured_run.clj
-:LINE: 203
+:LINE: 189
 :MINS: 0.7
 :END:
 
 Runs an installed renderer or editor registry in the caller's authorized graph. Keep this context when testing a presentation. Running the graph function alone omits the installed dependencies and the branch access checks.
 
-- source :: [[file:../../../src/graphden/crud/structured_run.clj::(defn execute-presentation][src/graphden/crud/structured_run.clj:203]]
+- source :: [[file:../../../src/graphden/crud/structured_run.clj::(defn execute-presentation][src/graphden/crud/structured_run.clj:189]]
 
 * 11. create-entity
 :PROPERTIES:
@@ -215,13 +215,13 @@ Repeats structural validation under the semantic writer guard, then creates the 
 :PROPERTIES:
 :CUSTOM_ID: crud/type-check-fn-after-mutation!
 :FILE: src/graphden/crud/type_check.clj
-:LINE: 718
+:LINE: 738
 :MINS: 5.2
 :END:
 
 Reconstructs and checks the changed function, updating branch-specific diagnostics. ~:reject-secret?~ marks secret-related failures for the caller to reject instead of storing them as ordinary warnings. The following ~type-check-fn-and-dependents!~ also checks direct callers using the compiler's reverse dependency index.
 
-- source :: [[file:../../../src/graphden/crud/type_check.clj::(defn type-check-fn-after-mutation!][src/graphden/crud/type_check.clj:718]]
+- source :: [[file:../../../src/graphden/crud/type_check.clj::(defn type-check-fn-after-mutation!][src/graphden/crud/type_check.clj:738]]
 - see also :: [[file:types.org::#types/check-fn-def!][check-fn-def!]]
 - referenced from :: [[file:editor.org::#editor/writeBindingFields][writeBindingFields]]
 

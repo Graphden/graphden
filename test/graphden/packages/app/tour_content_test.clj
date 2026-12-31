@@ -25,9 +25,9 @@
 (def ^:private check-kinds
   "Every `:check :kind` `_tourCheckPasses` implements. `manual` is the
    reader's own Next button — no predicate."
-  #{"service-state" "queue-state" "ui-component" "execution-trace" "manual" "fn-exists" "fn-parent" "ns-exists" "binding-bound" "binding-value"
-    "binding-flag" "fn-sibling-variation" "bindings-count" "list-items" "selected" "on-branch" "arg-named" "expanded"
-    "dom" "dom-absent" "input-value" "result-value" "binding-absent" "list-first" "list-values" "fn-field"
+  #{"service-state" "queue-state" "ui-component" "execution-trace" "manual" "fn-exists" "fn-parent" "ns-exists"
+    "fn-sibling-variation" "selected" "on-branch" "arg-named" "expanded"
+    "dom" "dom-absent" "input-value" "result-value" "fn-field"
     "graph-view-filters" "graph-view-applied" "review-comment" "created-branch" "app-route-created"
     "owned-entity" "organization-change" "package-published" "package-pin" "package-reference" "package-run" "structured-input-path"
     "token-created" "token-execute-denied" "token-revoked" "token-form-scopes"})
@@ -152,7 +152,7 @@
         "ui-component"
         (let [check (:check s)
               action (:action check)]
-          (is (contains? #{"created" "open" "literal" "menu-local" "home-last"
+          (is (contains? #{"created" "open"
                            "personalized" "personal-open" "personal-theme" "retained-open"} action)
               "UI component checks need an implemented action")
           (when (contains? #{"open" "personal-open" "retained-open"} action)
@@ -163,44 +163,13 @@
                 "Personal checks name the supported component"))
           (when (= action "personal-theme")
             (is (every? #(and (string? %) (not (str/blank? %))) [(:accent check) (:background check)])
-                "Theme checks name the expected literal colors"))
-          (when (contains? #{"literal" "menu-local" "home-last"} action)
-            (is (and (contains? #{"theme" "menu" "picker"} (:group check))
-                     (not (str/blank? (:name check))) (not (str/blank? (:slot check))))
-                "Mutation checks identify an owned namespace, function and slot"))
-          (when (contains? #{"literal" "menu-local"} action)
-            (is (string? (:value check)) "Value checks require the actual expected literal"))
-          (when (= action "menu-local")
-            (is (string? (:canvas check)) "Local menu edits must preserve the shared canvas color")))
+                "Theme checks name the expected literal colors")))
         "fn-parent"
         (is (and (some? (get-in s [:check :name])) (some? (get-in s [:check :parent])))
             (str "lesson " (:id l) " / “" (:title s) "”: fn-parent needs :name + :parent"))
         "fn-sibling-variation"
         (is (every? #(not (str/blank? (get-in s [:check %]))) [:name :source :variation])
             (str "lesson " (:id l) " / “" (:title s) "”: fn-sibling-variation needs :name + :source + :variation"))
-        "binding-flag"
-        (is (and (some? (get-in s [:check :name])) (some? (get-in s [:check :slot]))
-                 (contains? #{"terminal" "list-closed" "required" "list-append"} (get-in s [:check :field]))
-                 (boolean? (get-in s [:check :value])))
-            (str "lesson " (:id l) " / “" (:title s) "”: binding-flag needs :name + :slot + supported :field + boolean :value"))
-        ("binding-bound" "binding-value")
-        (is (and (some? (get-in s [:check :name])) (some? (get-in s [:check :slot])))
-            (str "lesson " (:id l) " / “" (:title s) "”: " kind " needs :name + :slot"))
-        "list-items"
-        (is (and (some? (get-in s [:check :name])) (some? (get-in s [:check :slot]))
-                 (pos-int? (get-in s [:check :count])))
-            (str "lesson " (:id l) " / “" (:title s) "”: list-items needs :name + :slot + :count"))
-        "binding-absent"
-        (is (and (some? (get-in s [:check :name])) (some? (get-in s [:check :slot])))
-            (str "lesson " (:id l) " / “" (:title s) "”: binding-absent needs :name + :slot"))
-        "list-values"
-        (is (and (some? (get-in s [:check :name])) (some? (get-in s [:check :slot]))
-                 (vector? (get-in s [:check :values])))
-            (str "lesson " (:id l) " / “" (:title s) "”: list-values needs :name + :slot + :values"))
-        "list-first"
-        (is (and (some? (get-in s [:check :name])) (some? (get-in s [:check :slot]))
-                 (contains? (:check s) :value))
-            (str "lesson " (:id l) " / “" (:title s) "”: list-first needs :name + :slot + :value"))
         "fn-field"
         (is (and (some? (get-in s [:check :name])) (some? (get-in s [:check :field]))
                  (contains? (:check s) :value))

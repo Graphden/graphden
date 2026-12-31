@@ -30,7 +30,7 @@ async function run() {
         : {ok: true, committed: true, 'version-id': 'v2', 'binding-id': 'input'}};
     },
   });
-  for (const asset of ['data', 'edit-structured-input', 'edit-modes', 'edit-modes-wrap']) {
+  for (const asset of ['data', 'edit-validation', 'overlay-fn-rows', 'edit-structured-input', 'edit-modes', 'edit-modes-wrap']) {
     vm.runInContext(fs.readFileSync(path.join(__dirname,
       '../../resources/packages/app/editor/editor-' + asset + '.js'), 'utf8'), ctx);
   }
@@ -40,7 +40,18 @@ async function run() {
   assert.ok((await ctx.writeBindingFields(free, {value: '0'})).ok);
   assert.deepEqual(calls.splice(0)[1], ['/apply', {action: 'bind', 'fn-id': 'owner',
     path: ['amount'], value: 0, 'expected-state': 'basis'}]);
+  assert.deepEqual([...ctx.visibleInputReferences('owner')], ['original']);
+  assert.deepEqual([...ctx.visibleInputReferences('other')], []);
+  assert.equal(ctx.wouldCycle('original', 'owner', {fnMap: new Map()}).ok, false);
+  assert.equal(ctx.wouldCycle('original', 'other', {fnMap: new Map()}).ok, true);
   const arg = ctx.argRowFromNode({fnId: 'owner', sourceArgId: 'nested'});
+  assert.deepEqual({...ctx.referenceVariationCommand(arg, 'original')}, {
+    action: 'variation', kind: 'own-ref', 'owner-fn-id': 'owner', 'binding-id': 'input',
+    'slot-id': 'nested', 'source-fn-id': 'original', 'expected-old-ref-id': 'original',
+  });
+  assert.equal(ctx.referenceVariationCommand(arg, 'other'), null);
+  assert.equal(ctx.referenceVariationCommand({...arg, editable: false}, 'original'), null);
+  assert.equal(ctx.referenceVariationCommand({...arg, 'binding-id': null}, 'original'), null);
   assert.equal(arg['binding-id'], 'input');
   assert.equal(arg['ref-id'], 'original');
   assert.equal(arg.name, 'ref');

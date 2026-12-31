@@ -87,27 +87,17 @@ function fixture() {
   }
   {
     const f = fixture();
-    f.manifest.namespaces.push({id: 'theme-ns', name: 'theme', 'parent-id': 'root-id'});
-    f.manifest.functions.push({id: 'canvas-id', name: 'theme-canvas-color', 'namespace-id': 'theme-ns'});
     f.manifest.functions.push({id: 'recents-id', name: 'recents-view', 'namespace-id': 'root-id'});
     f.manifest.roots['recents-id'] = 'recents-id';
     const ticket = f.ctx.gdTourStageUIComponentsManifest(f.request, f.manifest);
     f.ctx.gdTourConfirmUIComponentsManifest(ticket, f.manifest);
     f.ctx.gdUIComponentsSelection = () => ({'fn-id': 'config-id'});
-    f.ctx.lookups = {fnMap: new Map(), slotMap: new Map([['value-slot', {name: 'value'}]])};
-    f.ctx.graphData = {bindings: [{'fn-id': 'neighbor-id', 'slot-id': 'value-slot', value: '#fff7ed'}]};
-    f.ctx.gdThemeTokenValue = () => '#fff7ed';
-    const check = {action: 'literal', group: 'theme', name: 'theme-canvas-color', slot: 'value', value: '#fff7ed', token: '--bg'};
-    assert.equal(f.ctx.gdTourUIComponentCheck(check), false, 'a same-named neighboring graph never satisfies the owned lesson mutation');
-    f.ctx.lookups.fnMap.set('canvas-id', {id: 'canvas-id', name: 'theme-canvas-color', 'namespace-id': 'theme-ns'});
-    assert.equal(f.ctx.gdTourUIComponentCheck(check), false, 'selected graph metadata alone is not a changed binding');
-    f.ctx.graphData.bindings.push({'fn-id': 'canvas-id', 'slot-id': 'value-slot', value: '#fff7ed'});
+    f.ctx.lookups = {fnMap: new Map()};
+    f.ctx.selectedFnId = "neighbor-id";
+    const check = {action: "open", root: "recents-id"};
+    assert.equal(f.ctx.gdTourUIComponentCheck(check), false);
+    f.ctx.selectedFnId = "recents-id";
     assert.equal(f.ctx.gdTourUIComponentCheck(check), true);
-    f.ctx.lookups.fnMap.get('canvas-id')['namespace-id'] = 'neighbor-ns';
-    assert.equal(f.ctx.gdTourUIComponentCheck(check), false, 'moving the identity out of its created group invalidates the ownership tuple');
-    f.ctx.lookups.fnMap.get('canvas-id')['namespace-id'] = 'theme-ns';
-    f.ctx.gdThemeTokenValue = () => '#f8fafc';
-    assert.equal(f.ctx.gdTourUIComponentCheck(check), false, 'saved source without its active theme effect cannot advance');
     f.ctx.gdShellMenuGraph = {ready: true};
     f.ctx.gdFnPickerGraph = {ready: true};
     f.ctx.gdUIComponentRuntimeIdentity = kind => kind === 'account-menu' ? 'config-id' : 'stale-config';

@@ -198,12 +198,7 @@ function estimateTraceClosureSize(fnId) {
     seen.add(id);
     const fn = lookups?.fnMap?.get(id);
     (fn?.['parent-ids'] || []).forEach((p) => { stack.push(p); });
-    (lookups?.bindingsByFn?.get(id) || []).forEach((b) => {
-      if (b['ref-fn-id']) stack.push(b['ref-fn-id']);
-      (lookups?.itemsByBinding?.get(b.id) || []).forEach((it) => {
-        if (it['ref-fn-id']) stack.push(it['ref-fn-id']);
-      });
-    });
+    for (const ref of visibleInputReferences(id)) stack.push(ref);
   }
   return seen.size;
 }
@@ -215,7 +210,7 @@ function confirmCaptureValues(fnEntity) {
     'Capture intermediate values for this run?\n\n'
     + 'Every traversed fn\'s return value will be recorded, up to 4 KB '
     + 'each. Estimated cost: up to ~' + (n * 4) + ' KB (~' + n
-    + ' fn' + (n === 1 ? '' : 's') + ' in this fn\'s reach).\n\n'
+    + ' fn' + (n === 1 ? '' : 's') + ' visible here). Additional calls may increase the total.\n\n'
     + 'Values that touch :secret-typed data are never captured.');
 }
 

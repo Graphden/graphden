@@ -365,10 +365,8 @@ function attachArgChipExpand(chipEl, arg, nodeId, opts) {
 // row has a name (already promoted) or when we can't resolve it.
 function findAnonymousTypeFnId(arg) {
   if (!arg || !lookups) return null;
-  const binding = arg['binding-id']
-    ? lookups.bindingMap?.get(arg['binding-id']) : null;
   const slot = arg['slot-id'] ? lookups.slotMap?.get(arg['slot-id']) : null;
-  const typeFnId = binding?.['type-override-fn-id']
+  const typeFnId = arg?.['type-override-fn-id']
                 || slot?.['type-fn-id'];
   if (!typeFnId) return null;
   const typeFn = lookups.fnMap?.get(typeFnId);
@@ -401,17 +399,14 @@ function resolveArgType(arg) {
 // Returns {narrowed: true, kind, sourceFnName, baseTypeName} or null.
 function getTypeNarrowingInfo(arg) {
   if (!arg || !lookups) return null;
-  const binding = arg['binding-id']
-    ? lookups.bindingMap?.get(arg['binding-id']) : null;
-  if (!binding) return null;
   const slot = arg['slot-id'] ? lookups.slotMap?.get(arg['slot-id']) : null;
   const slotTypeId = slot?.['type-fn-id'];
   const baseTypeFn = slotTypeId ? lookups.fnMap?.get(slotTypeId) : null;
 
   // 1. Explicit type-override.
-  const overrideId = binding['type-override-fn-id'];
+  const overrideId = arg['type-override-fn-id'];
   if (overrideId && overrideId !== slotTypeId) {
-    const ownerFn = binding['fn-id'] ? lookups.fnMap?.get(binding['fn-id']) : null;
+    const ownerFn = arg['fn-id'] ? lookups.fnMap?.get(arg['fn-id']) : null;
     return {
       narrowed: true,
       kind: 'override',
@@ -421,7 +416,7 @@ function getTypeNarrowingInfo(arg) {
   }
 
   // 2. Ref-binding whose return-type is more specific than the slot.
-  const refFnId = binding['ref-fn-id'];
+  const refFnId = arg['ref-id'];
   if (refFnId && !overrideId) {
     const refFn = lookups.fnMap?.get(refFnId);
     const refRetId = refFn?.['return-type-fn-id'];

@@ -368,6 +368,14 @@ function inheritanceVariationCommand(cardId, sourceId) {
   };
 }
 
+function referenceVariationCommand(arg, sourceId) {
+  if (!arg?.editable || !arg['fn-id'] || !arg['binding-id'] || !arg['slot-id']
+      || !sourceId || arg['ref-id'] !== sourceId) return null;
+  return { action: 'variation', kind: 'own-ref', 'owner-fn-id': arg['fn-id'],
+    'binding-id': arg['binding-id'], 'slot-id': arg['slot-id'],
+    'source-fn-id': sourceId, 'expected-old-ref-id': sourceId };
+}
+
 function renderSingleFnRow(line, levelInfo, ctx) {
   const { nodeId, isNavRoot, fullDepth, partialFns,
           paint: { applyPreviewStyle, restoreStyles } } = ctx;
@@ -466,15 +474,8 @@ function renderSingleFnRow(line, levelInfo, ctx) {
   // rows pay no DOM cost.
   const parentIntent = levelInfo.depth > 0
     ? inheritanceVariationCommand(ctx.originalFnId, lineFn.fnId) : null;
-  const refBinding = useSiteArg && lookups?.bindingMap?.get(useSiteArg['binding-id']);
-  const refIntent = lineSignedIn && useSiteArg?.['binding-id'] && !useSiteArg['item-id']
-    && gv.node(nodeId)?.incomingEdges().length === 1
-    && refBinding?.['fn-id'] === useSiteArg['fn-id']
-    && refBinding?.['slot-id'] === useSiteArg['slot-id']
-    && refBinding?.['ref-fn-id'] === lineFn.fnId
-    ? { action: 'variation', kind: 'own-ref', 'owner-fn-id': useSiteArg['fn-id'],
-      'binding-id': useSiteArg['binding-id'], 'slot-id': useSiteArg['slot-id'],
-      'source-fn-id': lineFn.fnId, 'expected-old-ref-id': lineFn.fnId } : null;
+  const refIntent = lineSignedIn && useSiteArg && gv.node(nodeId)?.incomingEdges().length === 1
+    ? referenceVariationCommand(useSiteArg, lineFn.fnId) : null;
   const buildPopoverContent = (host) => {
     // HTMX migration Phase A3: when the row is a use-site-arg
     // (signed-in user on an editable card with exactly one editable

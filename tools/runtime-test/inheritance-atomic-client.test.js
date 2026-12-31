@@ -17,7 +17,8 @@ function harness({ orphans = [], accepted = true, stale = false, allowed = true,
   const ctx = vm.createContext({
     console, JSON, Set, Map,
     API: { api_inheritance_preview: '/api/inheritance/preview', api_inheritance_apply: '/api/inheritance/apply' },
-    lookups: { bindingMap: new Map(), slotMap: new Map() },
+    window: { gdStructuredInputFor: id => id === 'F'
+      ? {occupied: [{'binding-id': 'binding-A', path: ['options', 'limit']}]} : null },
     confirm: text => { confirmations.push(text); return accepted; },
     alert: text => alerts.push(text),
     gdToast: text => toasts.push(text),
@@ -56,7 +57,7 @@ function harness({ orphans = [], accepted = true, stale = false, allowed = true,
   const consent = harness({ orphans: ['binding-A', 'binding-B'] });
   assert.equal(await consent.ctx.performReparentCascade('F', ['parent-C']), true);
   assert.equal(consent.confirmations.length, 1);
-  assert(consent.confirmations[0].includes('binding-A'));
+  assert(consent.confirmations[0].includes('options › limit (binding-A)'));
   assert(consent.confirmations[0].includes('binding-B'));
   assert.deepEqual(consent.calls[1].command['accepted-orphan-binding-ids'], ['binding-A', 'binding-B']);
 

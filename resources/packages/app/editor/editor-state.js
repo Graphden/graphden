@@ -36,43 +36,11 @@ let richTypes = {};               // {fn-name → {return, args, effects, …}} 
 // biome-ignore lint/style/useConst: reassigned in editor-main.js (one shared script scope)
 let VALUE_KINDS = [];             // value_kind schema enum, from /api/value-kinds
 
-// Set of fn-ids reachable from `selectedFnId` via ref-id only — i.e.
-// fns that show up in the layout WITHOUT requiring an expansion. The
-// editor uses this to scope arg-level edits: anything in the
-// "immediate implementation" should be editable, ancestor chains
-// revealed by expansion stay read-only.
-//
-// Rebuilt by `rebuildImplementationFnIds()` on every graphData refresh
-// (initGraph) and whenever lookups change.
+// Expansion alone never grants editing rights to an ancestor.
 let implementationFnIds = new Set();
 function rebuildImplementationFnIds() {
-  if (!selectedFnId 
-      || !lookups?.bindingsByFn || !lookups.itemsByBinding) {
-    implementationFnIds = new Set();
-    return;
-  }
-  const seen = new Set([selectedFnId]);
-  const stack = [selectedFnId];
-  while (stack.length) {
-    const cur = stack.pop();
-    const bindings = lookups.bindingsByFn.get(cur) || [];
-    for (const b of bindings) {
-      const directRef = b['ref-fn-id'];
-      if (directRef && !seen.has(directRef)) {
-        seen.add(directRef);
-        stack.push(directRef);
-      }
-      const items = lookups.itemsByBinding.get(b.id) || [];
-      for (const it of items) {
-        const itemRef = it['ref-fn-id'];
-        if (itemRef && !seen.has(itemRef)) {
-          seen.add(itemRef);
-          stack.push(itemRef);
-        }
-      }
-    }
-  }
-  implementationFnIds = seen;
+  implementationFnIds = selectedFnId
+    ? visibleInputReferences(selectedFnId).add(selectedFnId) : new Set();
 }
 
 // Expansion state — per node, holds an expansion spec.

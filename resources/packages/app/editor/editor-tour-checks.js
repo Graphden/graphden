@@ -121,31 +121,6 @@ function _tourJsonEquals(actual, expected) {
   );
 }
 
-// Rename views and their persisted source bindings share an identity even
-// when their names differ. Missing or cyclic source chains fail closed.
-function _tourCanonicalSlotId(id) {
-  const seen = new Set();
-  while (id && !seen.has(id)) {
-    seen.add(id);
-    const slot = lookups.slotMap?.get(id);
-    if (!slot) return null;
-    if (!slot['source-slot-id']) return id;
-    id = slot['source-slot-id'];
-  }
-  return null;
-}
-
-function _tourSlotIdentities(name) {
-  const targets = new Set();
-  for (const slot of lookups.slotMap?.values() || []) {
-    if (slot.name === name) {
-      const id = _tourCanonicalSlotId(slot.id);
-      if (id) targets.add(id);
-    }
-  }
-  return targets;
-}
-
 // A `dom` check asks whether the reader can SEE the thing, not whether it is
 // in the document: the editor keeps whole surfaces mounted and hidden (the
 // Organization panels exist from boot), so `querySelector` alone completed
@@ -295,40 +270,6 @@ function _tourCheckPasses(check) {
           && created['namespace-id'] === copy['namespace-id']
           && JSON.stringify(copy['parent-ids'] || []) === JSON.stringify(source['parent-ids'] || []);
       }
-      case 'binding-bound': {
-        // The slot row belongs to the PARENT (slots are inherited);
-        // the binding row belongs to the checked fn — so walk the fn's
-        // bindings and resolve each slot's name, never slotByFnAndName
-        // (which is keyed by the slot-OWNING fn).
-        const fn = _tourFnForCheck(check);
-        if (!fn || typeof lookups === 'undefined' || !lookups) return false;
-        // CRUD stores a renamed-view binding on its canonical source slot.
-        // Compare slot identities, including chained renames, rather than
-        // expecting the stored source name to retain the visible label.
-        const targets = _tourSlotIdentities(check.slot);
-        const list = (lookups.bindingsByFn?.get(fn.id)) || [];
-        return list.some((b) => {
-          if (!targets.has(_tourCanonicalSlotId(b['slot-id']))) return false;
-          if (b.value != null || b['ref-fn-id']) return true;
-          // Sequence slots: the binding row itself carries no value —
-          // the content lives in binding-list-item rows.
-          const items = lookups.itemsByBinding?.get(b.id) || [];
-          return items.length > 0;
-        });
-      }
-      case 'binding-flag': {
-        if (typeof check.value !== 'boolean'
-            || !['terminal', 'list-closed', 'required', 'list-append'].includes(check.field)) return false;
-        const created = typeof _tourState !== 'undefined'
-          && _tourState?.created?.find(row => row.id && row.name === check.name);
-        const fn = created ? lookups?.fnMap?.get(created.id) : _tourFindFn(check.name);
-        if (!fn || !lookups?.bindingsByFn?.has(fn.id)) return false;
-        return lookups.bindingsByFn.get(fn.id).some(binding => {
-          const slot = lookups.slotMap?.get(binding['slot-id']);
-          return binding['fn-id'] === fn.id && slot?.name === check.slot
-            && Boolean(binding[check.field]) === check.value;
-        });
-      }
       case 'selected': {
         if (typeof selectedFnId === 'undefined' || !selectedFnId) return false;
         const sel = lookups?.fnMap ? lookups.fnMap.get(selectedFnId) : null;
@@ -344,59 +285,9 @@ function _tourCheckPasses(check) {
                                      : cur === check.name;
       }
       case 'arg-named': {
-        // "an arg on the canvas now carries THIS name" — the completion
-        // signal for a rename. Neither `binding-bound` nor `bindings-count`
-        // can see one: a rename-only binding has no value, no ref and no
-        // items, and the client lookups don't carry it either — the new
-        // name reaches the client as the layout's edge label. So read the
-        // label: the check then passes exactly when the user can SEE the
-        // rename, which is what the step asked for.
+        // A rename is complete when its new label is visible.
         return Array.from(document.querySelectorAll('.edge-label-overlay span'))
           .some((sp) => sp.textContent.trim() === check.arg);
-      }
-      case 'list-items': {
-        // "the sequence slot `check.slot` holds at least `check.count`
-        // items" — `binding-bound` is true after the FIRST append, so a
-        // lesson that asks for a second number (`:add`'s :nums, 1 + 1)
-        // needs to count the binding-list-item rows, not the binding.
-        const fn = _tourFnForCheck(check);
-        if (!fn || typeof lookups === 'undefined' || !lookups) return false;
-        const list = (lookups.bindingsByFn?.get(fn.id)) || [];
-        return list.some((b) => {
-          const s = lookups.slotMap?.get(b['slot-id']);
-          if (!s || s.name !== check.slot) return false;
-          const items = lookups.itemsByBinding?.get(b.id) || [];
-          return items.length >= (check.count || 1);
-        });
-      }
-      case 'bindings-count': {
-        // "at least N of this fn's slots are bound" — order-independent,
-        // which is what a step asking for two sibling slots needs: the
-        // canvas decides which placeholder sits where, and a lesson must
-        // not depend on that.
-        const fn = _tourFnForCheck(check);
-        if (!fn || typeof lookups === 'undefined' || !lookups) return false;
-        const list = (lookups.bindingsByFn?.get(fn.id)) || [];
-        const bound = list.filter((b) => {
-          if (b.value != null || b['ref-fn-id']) return true;
-          const items = lookups.itemsByBinding?.get(b.id) || [];
-          return items.length > 0;
-        });
-        return bound.length >= (check.count || 1);
-      }
-      case 'binding-value': {
-        // binding-bound, but the literal must equal `check.value`. Compared
-        // as TEXT: a JSON literal round-trips through jsonb, so 42 can come
-        // back as a number or a string depending on the slot's type.
-        const fn = _tourFnForCheck(check);
-        if (!fn || typeof lookups === 'undefined' || !lookups) return false;
-        const targets = _tourSlotIdentities(check.slot);
-        const list = (lookups.bindingsByFn?.get(fn.id)) || [];
-        return list.some((b) => {
-          return !!(targets.has(_tourCanonicalSlotId(b['slot-id']))
-                    && b.value != null
-                    && String(b.value) === String(check.value));
-        });
       }
       case 'structured-input-path': return _tourStructuredInputPath(check);
       case 'ui-component': return window.gdTourUIComponentCheck?.(check) || false;
@@ -429,48 +320,6 @@ function _tourCheckPasses(check) {
           // A partial expansion at the next level counts for that level.
           return full >= depth
             || (full === depth - 1 && (spec.partialFns?.size || 0) > 0);
-        });
-      }
-      case 'binding-absent': {
-        // The inverse of `binding-bound` for one slot: the fn holds NO
-        // binding that values, refs or fills `check.slot` — what a reader
-        // sees after Delete on a bound literal (the `+` is back). A
-        // flag-only binding (a seal, a rename) does not count as bound.
-        const fn = _tourFnForCheck(check);
-        if (!fn || typeof lookups === 'undefined' || !lookups) return false;
-        const list = (lookups.bindingsByFn?.get(fn.id)) || [];
-        return !list.some((b) => {
-          const s = lookups.slotMap?.get(b['slot-id']);
-          if (!s || s.name !== check.slot) return false;
-          if (b.value != null || b['ref-fn-id']) return true;
-          return (lookups.itemsByBinding?.get(b.id) || []).length > 0;
-        });
-      }
-      case 'list-first': {
-        // The FIRST item of the sequence slot `check.slot` reads
-        // `check.value` — how a lesson sees that ↑ / ↓ moved an item.
-        // Items are position-sorted in `itemsByBinding`.
-        const fn = _tourFnForCheck(check);
-        if (!fn || typeof lookups === 'undefined' || !lookups) return false;
-        const list = (lookups.bindingsByFn?.get(fn.id)) || [];
-        return list.some((b) => {
-          const s = lookups.slotMap?.get(b['slot-id']);
-          if (!s || s.name !== check.slot) return false;
-          const items = lookups.itemsByBinding?.get(b.id) || [];
-          return items.length > 0 && String(items[0].value) === String(check.value);
-        });
-      }
-      case 'list-values': {
-        // Exact local literal sequence: appending is not inserting, and a
-        // commutative Run result cannot prove that an item moved correctly.
-        const fn = _tourFnForCheck(check);
-        if (!fn || typeof lookups === 'undefined' || !lookups || !Array.isArray(check.values)) return false;
-        return (lookups.bindingsByFn?.get(fn.id) || []).some((b) => {
-          const slot = lookups.slotMap?.get(b['slot-id']);
-          if (!slot || slot.name !== check.slot) return false;
-          const items = lookups.itemsByBinding?.get(b.id) || [];
-          return items.length === check.values.length && items.every((item, i) =>
-            !item['ref-fn-id'] && item.value != null && String(item.value) === String(check.values[i]));
         });
       }
       case 'fn-field': {

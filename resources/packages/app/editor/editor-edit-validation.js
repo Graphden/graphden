@@ -42,11 +42,9 @@ function wouldCycle(fnId, candidateParentId, _lookups) {
     for (const k of ['base-fn-id', 'element-fn-id', 'return-type-fn-id']) {
       if (f?.[k]) stack.push(f[k]);
     }
-    // Binding edges — refs + type-overrides. Subtree-scope only (the
-    // client holds no full binding mirror); the server covers the rest.
-    for (const b of lk.bindingsByFn?.get(cur) || []) {
-      if (b['ref-fn-id']) stack.push(b['ref-fn-id']);
-      if (b['type-override-fn-id']) stack.push(b['type-override-fn-id']);
+    for (const ref of visibleInputReferences(cur)) stack.push(ref);
+    for (const row of window.gdStructuredInputFor?.(cur)?.policies || []) {
+      if (row.policy?.['type-override-fn-id']) stack.push(row.policy['type-override-fn-id']);
     }
   }
   return { ok: true };

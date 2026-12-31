@@ -387,18 +387,13 @@ async function waitTourTitle(page, title, timeoutMs) {
     const state = await page.evaluate(() => {
       const step = typeof _tourStep === 'function' ? _tourStep() : null;
       const check = step?.check;
-      const fn = check?.kind === 'binding-bound' && typeof _tourFnForCheck === 'function'
-        ? _tourFnForCheck(check) : null;
-      const bindings = fn && lookups?.bindingsByFn?.get(fn.id);
+      const input = check?.kind === 'structured-input-path' && window.gdStructuredInputFor?.(selectedFnId);
       return {
         title: document.querySelector('#gd-tour-pop .gd-tour-title')?.textContent.trim(),
         step: _tourState?.step, check: check ? {kind: check.kind, name: check.name, slot: check.slot} : null,
         selectedFnId, graphBusy: document.getElementById('graph-container')?.getAttribute('aria-busy'),
         pickerOpen: !!document.querySelector('.fn-picker-popover'),
-        bindingRows: (bindings || []).map(row => ({
-          slot: lookups?.slotMap?.get(row['slot-id'])?.name,
-          hasValue: row.value != null, hasRef: !!row['ref-fn-id'],
-        })),
+        occupiedPaths: input?.occupied?.map(row => row.path),
       };
     }).catch(() => ({unavailable: true}));
     console.error('Tour wait diagnostic:', JSON.stringify(state));

@@ -124,18 +124,13 @@ test('graph view gates require the exact staged identity and all persisted condi
 
 const FN = { id: 'fn-1', name: 'greet', 'parent-ids': ['fn-parent'] };
 const PARENT = { id: 'fn-parent', name: 'const', 'parent-ids': [] };
-const SLOT = { id: 'slot-1', name: 'value' };
 
 function withFn(extra) {
   const fnMap = new Map([[FN.id, FN], [PARENT.id, PARENT]]);
-  const slotMap = new Map([[SLOT.id, SLOT]]);
   return Object.assign({
     graphData: { fns: [FN, PARENT], namespaces: [] },
     lookups: {
       fnMap,
-      slotMap,
-      bindingsByFn: new Map(),
-      itemsByBinding: new Map(),
     },
   }, extra || {});
 }
@@ -222,11 +217,8 @@ test('structured input checks observe the current checked root without changing 
   assert(!checkIn(state, {...wholeCheck, state: 'occupied'}),
     'the ordinary occupied check still rejects other surfaces at that path');
 
-  projection = occupied;
-  const legacy = {kind: 'binding-value', name: FN.name, slot: SLOT.name, value: 'Ada'};
-  assert(!checkIn(state, legacy), 'a v2 occupied path cannot satisfy the legacy literal check');
-  state.lookups.bindingsByFn.set(FN.id, [{'slot-id': SLOT.id, value: 'Ada'}]);
-  assert(checkIn(state, legacy), 'legacy literal checks still use their v1 row');
+  assert(!checkIn(state, {kind: 'binding-value', name: FN.name, slot: 'name', value: 'Ada'}),
+    'retired slot checks never advance a lesson');
 });
 
 // --- cases ------------------------------------------------------------------
@@ -262,44 +254,6 @@ test('fn-parent resolves either client source and waits for unknown ids', () => 
          'an unknown MI parent cannot prove a second parent');
 });
 
-test('binding-flag waits for the actual own row and intended mutation', () => {
-  const state = withFn();
-  const check = { kind: 'binding-flag', name: FN.name, slot: SLOT.name, field: 'terminal', value: true };
-  assert(!checkIn(state, check), 'unknown bindings do not prove a seal');
-  state.lookups.bindingsByFn.set(FN.id, []);
-  assert(!checkIn(state, { ...check, value: false }), 'absence is not the copied own row');
-  const own = { id: 'seal', 'fn-id': FN.id, 'slot-id': SLOT.id, terminal: false, required: true };
-  state.lookups.bindingsByFn.set(FN.id, [own]);
-  assert(!checkIn(state, check), 'before reseal the lesson stays on this step');
-  own.terminal = true;
-  assert(checkIn(state, check), 'reseal completed in actual binding state');
-  assert(!checkIn(state, { ...check, value: false }), 'copied seal must actually be removed');
-  own.terminal = false;
-  assert(checkIn(state, { ...check, value: false }), 'copy own seal removed');
-  assert(checkIn(state, { ...check, field: 'required' }), 'requiredness remained true');
-  own['fn-id'] = PARENT.id;
-  assert(!checkIn(state, { ...check, value: false }), 'an inherited row is not an own binding');
-});
-
-test('list-values rejects append, wrong value and wrong order', () => {
-  const state = withFn();
-  state.lookups.bindingsByFn.set(FN.id, [{ id: 'seq', 'slot-id': SLOT.id }]);
-  const check = { kind: 'list-values', name: 'greet', slot: 'value', values: [2, 0, 1] };
-  const probe = (values) => {
-    state.lookups.itemsByBinding.set('seq', values.map((value) => ({ value })));
-    return checkIn(state, check);
-  };
-  assert(probe([2, 1]) === false, 'before insertion');
-  assert(probe([2, 1, 0]) === false, 'wrong append does not count as insert-before');
-  assert(probe([0, 2, 1]) === false, 'wrong insertion position');
-  assert(probe([2, 9, 1]) === false, 'wrong inserted value');
-  assert(probe([2, 0, 1, 3]) === false, 'extra item');
-  assert(probe(['2', '0', '1']) === true, 'JSON string literals round-trip');
-  assert(probe([2, 0, 1]) === true, 'exact intended order');
-  state.lookups.itemsByBinding.get('seq')[1]['ref-fn-id'] = 'fn-ref';
-  assert(checkIn(state, check) === false, 'a fn-ref is not the requested literal');
-});
-
 test('fn-field holds description edits and restoration until the intended text lands', () => {
   const state = withFn();
   const check = { kind: 'fn-field', name: 'greet', field: 'description', value: 'first draft' };
@@ -320,114 +274,6 @@ test('ns-exists matches ROOT namespaces only', () => {
   assert(checkIn({ graphData: { namespaces: [root] } },
                  { kind: 'ns-exists', name: 'tutorial' }) === true,
          'the root namespace passes');
-});
-
-test('binding-bound accepts a value, a ref, or list items — and nothing else', () => {
-  const base = withFn();
-  const bind = (b) => {
-    const s = withFn();
-    s.lookups.bindingsByFn = new Map([[FN.id, [b]]]);
-    if (b.items) s.lookups.itemsByBinding = new Map([[b.id, b.items]]);
-    return s;
-  };
-  const check = { kind: 'binding-bound', name: 'greet', slot: 'value' };
-  assert(checkIn(base, check) === false, 'no binding at all');
-  assert(checkIn(bind({ id: 'b1', 'slot-id': SLOT.id, value: 'x' }), check) === true,
-         'a literal counts');
-  assert(checkIn(bind({ id: 'b2', 'slot-id': SLOT.id, 'ref-fn-id': 'fn-9' }), check) === true,
-         'a fn-ref counts');
-  assert(checkIn(bind({ id: 'b3', 'slot-id': SLOT.id, items: [{ id: 'i1' }] }), check) === true,
-         'sequence content counts — the binding row itself carries no value');
-  assert(checkIn(bind({ id: 'b4', 'slot-id': SLOT.id, items: [] }), check) === false,
-         'an empty sequence is not bound');
-  assert(checkIn(bind({ id: 'b5', 'slot-id': 'other-slot', value: 1 }), check) === false,
-         'a binding on a different slot does not satisfy this one');
-});
-
-test('binding-value resolves the renamed body source identity and rejects wrong, missing or cyclic slots', () => {
-  const state = withFn();
-  const source = {id: 'text-source', name: 'value'};
-  const middle = {id: 'middle-body', name: 'content', 'source-slot-id': source.id};
-  const body = {id: 'body-view', name: 'body', 'source-slot-id': middle.id};
-  state.lookups.slotMap = new Map([source, middle, body].map(slot => [slot.id, slot]));
-  const binding = {id: 'own-body', 'slot-id': source.id, value: '<h1>Hello</h1>'};
-  state.lookups.bindingsByFn = new Map([[FN.id, [binding]]]);
-  const check = {kind: 'binding-value', name: 'greet', slot: 'body', value: '<h1>Hello</h1>'};
-  assert(checkIn(state, check), 'stored canonical literal satisfies the visible inherited body');
-  binding.value = 'different';
-  assert(!checkIn(state, check), 'a different literal cannot complete the step');
-  binding.value = check.value;
-  state.lookups.slotMap.set('wrong', {id: 'wrong', name: 'value'});
-  binding['slot-id'] = 'wrong';
-  assert(!checkIn(state, check), 'an unrelated slot with the same source name is rejected');
-  binding['slot-id'] = source.id;
-  middle['source-slot-id'] = body.id;
-  assert(!checkIn(state, check), 'a cyclic rename is rejected');
-  middle['source-slot-id'] = 'missing';
-  assert(!checkIn(state, check), 'an unavailable source is rejected');
-  middle['source-slot-id'] = source.id;
-  state.lookups.bindingsByFn = new Map([['another-fn', [binding]]]);
-  assert(!checkIn(state, check), 'another fn cannot supply the checked literal');
-});
-
-test('binding-bound follows rename identities and rejects unrelated or cyclic slots', () => {
-  const state = withFn();
-  const sourceSlot = {id: 'source-func', name: 'func'};
-  const rename = {id: 'handler-view', name: 'handler', 'source-slot-id': 'handler-middle'};
-  const middle = {id: 'handler-middle', name: 'callback', 'source-slot-id': sourceSlot.id};
-  state.lookups.slotMap = new Map([sourceSlot, rename, middle].map(slot => [slot.id, slot]));
-  const binding = {id: 'handler-binding', 'slot-id': sourceSlot.id, 'ref-fn-id': 'handler-fn'};
-  state.lookups.bindingsByFn = new Map([[FN.id, [binding]]]);
-  const check = {kind: 'binding-bound', name: 'greet', slot: 'handler'};
-  assert(checkIn(state, check), 'canonical source reference satisfies its chained visible rename');
-  binding['slot-id'] = rename.id;
-  assert(checkIn(state, check), 'reference stored on the view also satisfies the rename');
-  binding['ref-fn-id'] = null;
-  assert(!checkIn(state, check), 'a rename without a reference or literal is not bound');
-  binding['ref-fn-id'] = 'handler-fn';
-  state.lookups.slotMap.set('other-func', {id: 'other-func', name: 'func'});
-  binding['slot-id'] = 'other-func';
-  assert(!checkIn(state, check), 'the same source name with another UUID is not the target');
-  binding['slot-id'] = sourceSlot.id;
-  state.lookups.bindingsByFn = new Map([['other-fn', [binding]]]);
-  assert(!checkIn(state, check), 'another function owning the binding cannot complete this step');
-  state.lookups.bindingsByFn = new Map([[FN.id, [binding]]]);
-  middle['source-slot-id'] = rename.id;
-  assert(!checkIn(state, check), 'cyclic rename identity fails closed');
-  middle['source-slot-id'] = 'missing-source';
-  assert(!checkIn(state, check), 'an unavailable source identity fails closed');
-});
-
-test('binding-value compares as TEXT — jsonb round-trips change the type', () => {
-  const s = withFn();
-  s.lookups.bindingsByFn = new Map([[FN.id, [{ id: 'b', 'slot-id': SLOT.id, value: 42 }]]]);
-  assert(checkIn(s, { kind: 'binding-value', name: 'greet', slot: 'value', value: '42' }) === true,
-         'number 42 matches the string "42"');
-  assert(checkIn(s, { kind: 'binding-value', name: 'greet', slot: 'value', value: '43' }) === false,
-         'a different value does not match');
-});
-
-test('explicit boolean binding check rejects an inherited default', () => {
-  const s = withFn();
-  const check = {kind: 'binding-value', name: FN.name, slot: SLOT.name, value: true};
-  s.lookups.bindingsByFn = new Map([['fn-parent', [{id: 'default', 'slot-id': SLOT.id, value: true}]]]);
-  assert(checkIn(s, check) === false, 'an inherited true default does not close the child callable argument');
-  s.lookups.bindingsByFn.set(FN.id, [{id: 'own', 'slot-id': SLOT.id, value: false}]);
-  assert(checkIn(s, check) === false, 'an unchecked own checkbox does not satisfy the required true value');
-  s.lookups.bindingsByFn.set(FN.id, [{id: 'own', 'slot-id': SLOT.id, value: true}]);
-  assert(checkIn(s, check) === true, 'an own true binding satisfies the lesson');
-});
-
-test('bindings-count counts BOUND slots, order-independent', () => {
-  const s = withFn();
-  s.lookups.bindingsByFn = new Map([[FN.id, [
-    { id: 'b1', 'slot-id': SLOT.id, value: 'x' },
-    { id: 'b2', 'slot-id': 'slot-2' },
-  ]]]);
-  assert(checkIn(s, { kind: 'bindings-count', name: 'greet', count: 1 }) === true,
-         'one bound slot meets count 1');
-  assert(checkIn(s, { kind: 'bindings-count', name: 'greet', count: 2 }) === false,
-         'the unbound one is not counted');
 });
 
 test('expanded reads the COMMITTED expansion of the named card, not the preview', () => {
@@ -467,23 +313,6 @@ test('expanded depth 0 is the FOLDED card — on the canvas, nothing committed',
   s.overlays = {};
   assert(checkIn(s, { kind: 'expanded', name: 'greet', depth: 0 }) === false,
          'a card that is not on the canvas is not "folded" — the step wants it drawn');
-});
-
-test('list-items counts the ITEMS under a sequence slot, not the binding', () => {
-  // `binding-bound` is true after the first append — a lesson that asks for
-  // a second number (1 + 1, 2 + 2) needs the binding-list-item rows counted.
-  const s = withFn();
-  s.lookups.bindingsByFn = new Map([[FN.id, [{ id: 'b1', 'slot-id': SLOT.id }]]]);
-  s.lookups.itemsByBinding = new Map([['b1', [{ id: 'i1', value: 1 }]]]);
-  assert(checkIn(s, { kind: 'list-items', name: 'greet', slot: SLOT.name, count: 1 }) === true,
-         'one item meets count 1');
-  assert(checkIn(s, { kind: 'list-items', name: 'greet', slot: SLOT.name, count: 2 }) === false,
-         'one item does not meet count 2');
-  s.lookups.itemsByBinding = new Map([['b1', [{ id: 'i1', value: 1 }, { id: 'i2', value: 1 }]]]);
-  assert(checkIn(s, { kind: 'list-items', name: 'greet', slot: SLOT.name, count: 2 }) === true,
-         'two items meet count 2');
-  assert(checkIn(s, { kind: 'list-items', name: 'greet', slot: 'other', count: 1 }) === false,
-         'a different slot is not counted');
 });
 
 test('selected reads the current selection', () => {

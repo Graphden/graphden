@@ -68,9 +68,7 @@
 ;;                      {:kind "ns-exists"  :name N}
 ;;                      {:kind "fn-exists"  :name N}
 ;;                      {:kind "fn-parent"  :name N :parent P}
-;;                      {:kind "binding-bound" :name N :slot S}
-;;                      {:kind "binding-value" :name N :slot S :value V}
-;;                      {:kind "bindings-count" :name N :count C}
+;;                      {:kind "structured-input-path" :name N :path [K …] :state "occupied"}
 ;;                      {:kind "arg-named" :arg A}   an edge label reads A
 ;;                                                    (a rename's signal — a
 ;;                                                    rename-only binding has no
@@ -89,15 +87,6 @@
 ;;                                                    control's CURRENT value is V
 ;;                                                    ("" = the Explorer filter
 ;;                                                    is clear)
-;;                      {:kind "list-items" :name N :slot S :count C}  the list
-;;                                                    under N's slot S holds C items
-;;                      {:kind "list-values" :name N :slot S :values [V …]}
-;;                                                    exact local literal order
-;;                      {:kind "list-first" :name N :slot S :value V}  …and its
-;;                                                    first item is the literal V
-;;                      {:kind "binding-absent" :name N :slot S}  N has no binding
-;;                                                    of its own on S (a removed
-;;                                                    value, an inherited one)
 ;;                      {:kind "fn-field" :name N :field F :value V}  N's fn row
 ;;                                                    carries F = V (a flag such
 ;;                                                    as branch-local?)

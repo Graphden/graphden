@@ -310,13 +310,6 @@ function _tourUIComponentActive() {
       || receipt.manifest.roots['configuration-id'] === activation?.request?.command?.['selection-id']));
 }
 
-function _tourUIComponentFn(receipt, group, name) {
-  const ns = receipt.manifest.namespaces.find(row => row.name === group);
-  const row = receipt.manifest.functions.find(fn => fn.name === name && fn['namespace-id'] === ns?.id);
-  const actual = row && lookups.fnMap.get(row.id);
-  return actual?.name === row?.name && actual?.['namespace-id'] === row?.['namespace-id'] ? actual : null;
-}
-
 function gdTourObserveExistingUIComponent(request, result, beforeRoots) {
   if (_tourState?.lessonId !== '25' || request.operation !== 'personalize'
     || request.command?.component !== 'account-menu' || result.created !== false || !result['entry-id']) return;
@@ -394,27 +387,5 @@ function gdTourUIComponentCheck(check) {
     && (!receipt.manifest.roots['inspector-id']
       || window.gdUIComponentRuntimeIdentity?.('inspector') === activeRoot);
   if (check.action === 'open') return selectedFnId === receipt.manifest.roots[check.root];
-  const fn = _tourUIComponentFn(receipt, check.group, check.name);
-  if (!fn) return false;
-  const binding = (graphData.bindings || []).find(row => row['fn-id'] === fn.id
-    && lookups.slotMap.get(row['slot-id'])?.name === check.slot);
-  if (check.action === 'literal') return binding?.value === check.value
-    && (!check.token || window.gdThemeTokenValue(check.token) === check.value);
-  if (check.action === 'menu-local') {
-    const menu = document.querySelector('.auth-menu');
-    return binding?.value === check.value && _tourDomVisible('.auth-menu')
-      && menu.style.getPropertyValue('--gd-account-menu-hover') === check.value
-      && window.gdThemeTokenValue('--bg') === check.canvas;
-  }
-  if (check.action === 'home-last') {
-    const items = (graphData['list-items'] || []).filter(row => row['binding-id'] === binding?.id);
-    const changed = items.some(row => row.position === 2 && row.value === 'last');
-    const menu = document.querySelector('.auth-menu');
-    const targets = menu ? [...menu.querySelectorAll('[role="menuitem"]')] : [];
-    const state = window.gdShellMenuGraph?.state;
-    return changed && targets.length > 1 && _tourDomVisible('.auth-menu')
-      && state?.get(window.GraphdenBrowser.keyword('active')) === targets.length - 1
-      && document.activeElement === targets[targets.length - 1];
-  }
   return false;
 }

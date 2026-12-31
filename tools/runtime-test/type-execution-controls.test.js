@@ -99,7 +99,7 @@ const {createDocument} = require('./mini-dom');
   const inheritedMap = ['map', 'keyword', callback];
   ctx.lookups = {fnMap: new Map([['child', {id: 'child', name: 'child'}],
     ['parent', {id: 'parent', name: 'parent'}]]),
-    bindingMap: new Map(), slotMap: new Map([['source', {name: 'map', 'type-fn-id': 'omitted-anonymous'}]])};
+    slotMap: new Map([['source', {name: 'map', 'type-fn-id': 'omitted-anonymous'}]])};
   ctx.getInheritanceChain = () => ['child', 'parent'];
   ctx.getEffectiveSlotName = id => id === 'child' ? 'events' : 'handlers';
   ctx.richTypes = {child: {'fn-id': 'child', args: {events: inheritedMap}},
@@ -113,12 +113,10 @@ const {createDocument} = require('./mini-dom');
   ctx.richTypes.parent['fn-id'] = 'another-sibling';
   assert.equal(ctx.expectedSlotType(renamedArg), null, 'same-name siblings cannot supply a contract');
   ctx.richTypes.child['fn-id'] = 'child';
-  ctx.lookups.bindingMap.set('local', {'type-override-fn-id': 'missing-explicit'});
-  assert.equal(ctx.expectedSlotType({...renamedArg, 'binding-id': 'local'}), null,
+  assert.equal(ctx.expectedSlotType({...renamedArg, 'type-override-fn-id': 'missing-explicit'}), null,
     'missing explicit override cannot silently fall back to a broader declaration');
   ctx.lookups.fnMap.set('producer', {id: 'producer', name: 'producer', 'return-type-fn-id': 'missing-return'});
-  ctx.lookups.bindingMap.set('ref', {'ref-fn-id': 'producer'});
-  assert.equal(ctx.expectedSlotType({...renamedArg, 'binding-id': 'ref'}), null,
+  assert.equal(ctx.expectedSlotType({...renamedArg, 'ref-id': 'producer'}), null,
     'missing ref return type cannot silently fall back to the declaration');
   ctx.getEffectiveSlotName = () => 'unrelated-slot';
   assert.equal(ctx.expectedSlotType(renamedArg), null, 'another slot cannot supply the rich declaration');

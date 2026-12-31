@@ -29,17 +29,18 @@ async function inheritanceRequest(stage, command) {
   return result;
 }
 
-function inheritanceOrphanLabel(bindingId) {
-  const binding = lookups?.bindingMap?.get(bindingId);
-  const slot = binding && lookups?.slotMap?.get(binding['slot-id']);
-  return slot?.name ? slot.name + ' (' + bindingId + ')' : bindingId;
-}
-
 function confirmInheritanceOrphans(preview) {
   const ids = preview['orphan-binding-ids'] || [];
   if (!ids.length) return true;
-  return confirm('Changing parents will delete these own bindings and their list items:\n\n'
-    + ids.map(inheritanceOrphanLabel).join('\n') + '\n\nContinue?');
+  const target = preview.request['target-fn-id'];
+  const fields = target && window.gdStructuredInputFor(target)?.occupied;
+  const paths = new Map((fields || []).map(field => [field['binding-id'], field.path]));
+  const labels = ids.map(id => {
+    const path = paths.get(id);
+    return path?.length ? path.join(' › ') + ' (' + id + ')' : id;
+  });
+  return confirm('Changing parents will delete these input bindings and their contents:\n\n'
+    + labels.join('\n') + '\n\nContinue?');
 }
 
 async function applyInheritancePreview(preview, beforeApply) {

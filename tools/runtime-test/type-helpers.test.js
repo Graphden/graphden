@@ -245,15 +245,13 @@ const oldInheritance = ctx.getInheritanceChain;
 ctx.lookups = {
   fnMap: new Map([['color-id', {name:'color', 'base-fn-id':'text-id'}],
     ['parent', {name:'color-const'}], ['plain-id', {name:'text'}]]),
-  bindingMap: new Map(),
   slotMap: new Map([['view', {'source-slot-id':'source'}]]),
   bindingByFnSlot: new Map([['parent|source', {'type-override-fn-id':'color-id'}]])
 };
 ctx.getInheritanceChain = () => ['child', 'parent'];
 assert(ctx.namedRefinementPin({'fn-id':'child', 'slot-id':'view'}) === 'color',
   'an inherited refinement pin retains its nominal label through a rename');
-ctx.lookups.bindingMap.set('own', {'type-override-fn-id':'plain-id'});
-assert(ctx.namedRefinementPin({'fn-id':'child','slot-id':'view','binding-id':'own'}) === null,
+assert(ctx.namedRefinementPin({'fn-id':'child','slot-id':'view','type-override-fn-id':'plain-id'}) === null,
   'a nearer plain pin is not relabeled as an ancestor refinement');
 assert(ctx.namedRefinementPin({'fn-id':'child','slot-id':'view','item-id':'item'}) === null,
   'sequence items keep their element-type presentation');

@@ -152,15 +152,12 @@ function expectedSlotType(arg) {
   //  3. ref's declared return-type — when `{:ref X}` without an
   //     explicit `:type`, the inferred narrow is what X returns.
   //  4. slot's declared `type-fn-id` — fallback.
-  const bindingId = arg['binding-id'];
-  const binding = (bindingId && lookups.bindingMap)
-                  ? lookups.bindingMap.get(bindingId) : null;
 
   // Priority 2 — backward-unified slot type from rich-types. Skipped
   // when the author put an explicit `:type` override on the binding
   // (priority 1 wins below). The value is a rich-type directly, not a
   // fn-id, so it short-circuits the fn-id resolution path.
-  if (binding?.['type-override-fn-id'] == null) {
+  if (arg?.['type-override-fn-id'] == null) {
     const ownFn = arg['fn-id'] ? lookups.fnMap.get(arg['fn-id']) : null;
     const unified = richTypeEntryOf(ownFn)?.['slot-types']?.[slot.name] ?? null;
     if (unified != null) {
@@ -172,7 +169,7 @@ function expectedSlotType(arg) {
     }
   }
 
-  const bindingTypeId = bindingTypeFnId(binding);
+  const bindingTypeId = bindingTypeFnId(arg);
   const tfnId = bindingTypeId || slot['type-fn-id'];
   const tfn = lookups.fnMap.get(tfnId);
   const slotType = computeSlotType(tfn);
@@ -209,18 +206,17 @@ function expectedSlotType(arg) {
   return effective;
 }
 
-function bindingTypeFnId(binding) {
-  return binding?.['type-override-fn-id']
-    || lookups?.fnMap?.get(binding?.['ref-fn-id'])?.['return-type-fn-id'];
+function bindingTypeFnId(arg) {
+  return arg?.['type-override-fn-id']
+    || lookups?.fnMap?.get(arg?.['ref-id'])?.['return-type-fn-id'];
 }
 
 // Native declaration identity for an argument's type popover. The display
 // still uses expectedSlotType, including inferred shape and list items.
 function argRecordTypeId(arg) {
   if (!arg || arg['item-id']) return null;
-  const binding = lookups?.bindingMap?.get(arg['binding-id']);
   const slot = lookups?.slotMap?.get(arg['slot-id']);
-  return bindingTypeFnId(binding) || slot?.['type-fn-id'];
+  return bindingTypeFnId(arg) || slot?.['type-fn-id'];
 }
 
 
@@ -278,8 +274,7 @@ function findBindingOverrideChain(fnId, slotId) {
 // Keep dispatch and validation on the rich type; this is presentation only.
 function namedRefinementPin(arg) {
   if (!arg || arg['item-id'] || !lookups?.fnMap) return null;
-  const binding = lookups.bindingMap?.get(arg['binding-id']);
-  let pin = binding?.['type-override-fn-id'];
+  let pin = arg?.['type-override-fn-id'];
   let sid = arg['slot-id'];
   for (let depth = 0; !pin && sid && depth < 16; depth++) {
     pin = findBindingOverrideChain(arg['fn-id'], sid)[0]?.overrideFnId;
@@ -306,20 +301,18 @@ function slotTypeProvenance(arg) {
   if (!slotId) return null;
   const slot = lookups.slotMap.get(slotId);
   if (!slot?.['type-fn-id']) return null;
-  const binding = (arg['binding-id'] && lookups.bindingMap)
-                  ? lookups.bindingMap.get(arg['binding-id']) : null;
   const typeOfFn = (fnId) => {
     const tfn = fnId ? lookups.fnMap.get(fnId) : null;
     return tfn ? computeSlotType(tfn) : null;
   };
-  const overrideFnId = binding?.['type-override-fn-id'];
+  const overrideFnId = arg?.['type-override-fn-id'];
   // Tier 2 is skipped under an explicit override — mirrors expectedSlotType.
   let unifiedType = null;
   if (overrideFnId == null) {
     const ownFn = arg['fn-id'] ? lookups.fnMap.get(arg['fn-id']) : null;
     unifiedType = richTypeEntryOf(ownFn)?.['slot-types']?.[slot.name] ?? null;
   }
-  const refFn = binding?.['ref-fn-id'] ? lookups.fnMap.get(binding['ref-fn-id']) : null;
+  const refFn = arg?.['ref-id'] ? lookups.fnMap.get(arg['ref-id']) : null;
   // Source attribution per tier:
   //   override  — the fn that owns this binding (i.e., arg['fn-id']).
   //   unified   — the same: backward-unification produced the narrowing
@@ -346,7 +339,7 @@ function slotTypeProvenance(arg) {
     { key: 'ref-return', label: 'Bound fn return type',
       type: typeOfFn(refFn?.['return-type-fn-id']),
       source: refFn?.name
-              ? { fnName: refFn.name, fnId: binding['ref-fn-id'] } : null },
+              ? { fnName: refFn.name, fnId: arg['ref-id'] } : null },
     { key: 'slot', label: 'Slot declaration',
       type: typeOfFn(slot['type-fn-id']),
       source: declaringSource },

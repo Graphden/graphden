@@ -289,6 +289,17 @@ function getEffectiveSlotName(fnId, slotId) {
   return lookups.slotMap?.get(slotId)?.name || null;
 }
 
+// The editor can follow only references exposed by the active input view.
+// The server checks the full dependency graph before any write.
+function visibleInputReferences(fnId) {
+  const view = window.gdStructuredInputFor?.(fnId);
+  const refs = new Set();
+  for (const field of view?.occupied || []) {
+    if (field['edit-ref']?.id) refs.add(field['edit-ref'].id);
+  }
+  return refs;
+}
+
 // A layout anchor identifies a field, while the authorized owner view
 // supplies the editable binding, its version and the complete path.
 function argRowFromNode(nodeData) {
@@ -313,7 +324,7 @@ function argRowFromNode(nodeData) {
   return {
     id: argId,
     'fn-id': fnId,
-    'slot-id': slotId,
+    'slot-id': field?.['display-id'] || slotId,
     'binding-id': field?.['binding-id'],
     'version-id': field?.['version-id'],
     name, policy,

@@ -2,10 +2,12 @@
   "Edit or unlink an exact owner-authored structured expression."
   (:require
     [graphden.crud.request :as request]
+    [graphden.crud.structured-authoring :as authoring]
     [graphden.crud.structured-input :as structured]
     [graphden.crud.structured-input-bind :as bind]
     [graphden.input.access :as access]
     [graphden.input.context :as input]
+    [graphden.input.rows :as rows]
     [graphden.input.storage :as input-storage]
     [graphden.storage.graph-writer :as writer]
     [graphden.storage.protocol.core :as sp]
@@ -45,7 +47,11 @@
         address [[owner (:scope-path row)] (:target-path row)]
         path (some #(when (= address (:address (val %))) (key %))
                    (get-in opened [:public-input :routes]))]
-    (bind/visible-field opened path)
+    (if (:resolver-fn-id row)
+      (let [route (structured/free-field-route (get-in opened [:public-input :routes]) path)]
+        (when-not (and (= :checked (:status opened)) (= 1 (count path)) (= [:secret :text] (:type route)))
+          (reject! :input/leaf-unavailable "This secret input is unavailable")))
+      (bind/visible-field opened path))
     path))
 
 
@@ -98,6 +104,9 @@
         base (bind/writable-context storage fn-id (when (= :remove action) binding-id))
         raw (or (:detached-binding base) (get-in base [:bindings binding-id]))
         row (or (structured/own-command-row fn-id raw)
+                (when (and (= :remove action) (:resolver-fn-id raw))
+                  (let [secret (rows/normalize raw)]
+                    (when (authoring/inline-secret? exec-ctx fn-id secret) secret)))
                 (reject! :input/leaf-unavailable "This input binding is unavailable for editing"))
         _ (input-storage/binding-call storage :check fn-id binding-id #(writer/assert-write-authorized! storage :input-binding {} binding-id))
         path (checked-path exec-ctx base action command row)

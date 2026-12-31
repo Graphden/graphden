@@ -73,7 +73,7 @@ function appendFnMetadataStrips(overlay, originalFnId, isNavRoot, stripFacts) {
 function structuredInputDisclosure(fnId, input, host) {
   const declared = input.status === 'unavailable' && input['declared-fields']?.length;
   const direct = declared || (input.status === 'unavailable' && input['direct-inputs']?.length);
-  const hasOccupied = !!(input.occupied?.length || input['bound-fields']?.length);
+  const hasOccupied = !!(input.occupied?.length || input['vault-controls']?.length || input['bound-fields']?.length);
   if (!direct && (input.status !== 'available' || (!input.fields?.length && !hasOccupied))) {
     host.textContent = input.status === 'available' ? 'No visible input fields' : 'Input fields unavailable';
     return null;

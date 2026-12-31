@@ -176,6 +176,29 @@
          (owned/owned-impl? id (get base-fns name)))))
 
 
+(defn vault-resolver
+  "Resolve the unique trusted Vault reader from this boot's native declarations."
+  [ctx]
+  (let [signatures (::owned/native-signatures (meta (:base-fns ctx)))
+        [id & others] (keep (fn [[id {:keys [tags]}]]
+                              (when (and (contains? tags :admin-only-vault)
+                                         (not (contains? tags :secret-shape))
+                                         (vault-native? ctx id))
+                                id))
+                            signatures)]
+    (when (and (uuid? id) (empty? others)) id)))
+
+
+(defn inline-secret?
+  "Only a single direct, resolver-backed Vault value is an inline secret."
+  [ctx owner row]
+  (and (= owner (:fn-id row)) (= "value" (:expression-kind row))
+       (empty? (:scope-path row)) (= 1 (count (:target-path row)))
+       (:value-present row) (string? (:value row))
+       (not-any? #(some? (get row %)) [:type-override-fn-id :required :terminal :description])
+       (uuid? (:resolver-fn-id row)) (= (:resolver-fn-id row) (vault-resolver ctx))))
+
+
 (defn secret-field
   "The single secret input declared by an installed Vault leaf."
   [ctx parent]

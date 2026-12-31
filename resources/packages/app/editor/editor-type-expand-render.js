@@ -649,6 +649,8 @@ function appendStructuredInputAction(row, target, action, verb, field) {
     event.stopPropagation();
     if (!ready()) return;
     if (action === 'type') showProvenancePopover(field, button, target);
+    else if (action === 'vault') enterSecretBindingEditMode({...field, 'fn-id': target.fnId}, button,
+      {rotate: !!field['binding-id'], isCurrent: target.isCurrent});
     else if (action === 'configure') openInputPolicyPopover(button, target, field);
     else openStructuredInputPopover(button, target, action, field);
   });
@@ -656,6 +658,11 @@ function appendStructuredInputAction(row, target, action, verb, field) {
 }
 
 function appendStructuredInputFields(host, path, {inputDescriptor, ancestorTypes, structuredBind, inputOwner, isCurrent}) {
+  if (structuredBind) for (const field of inputDescriptor['vault-controls'] || []) {
+    const row = buildInlineTypeRow(field.path.join('.'), 'Secret', path + '/vault/' + encodeURIComponent(field.path[0]), ancestorTypes);
+    appendStructuredInputAction(row, structuredBind, 'vault', field['binding-id'] ? 'Rotate secret' : 'Bind secret', field);
+    host.appendChild(row);
+  }
   for (const field of inputDescriptor.fields) {
     const label = field.required === false ? field.name + ' (optional)' : field.name;
     const type = field.fields ? (field.kind === 'reference-inputs' ? 'Reference inputs' : 'Record') : field.type;

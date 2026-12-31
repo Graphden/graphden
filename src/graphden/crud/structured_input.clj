@@ -562,6 +562,35 @@
       view)))
 
 
+(defn- vault-controls
+  "Emit actions only for a writable root. Never serialize the stored path,
+   resolver, or secret into the public input or ordinary literal editor."
+  [storage exec-ctx ctx graph root]
+  (let [fields (filter #(= [:secret :text] (:type %)) (get-in graph [:scopes [] :configured-contract :fields]))]
+    (when (and (seq fields) (authoring/vault-resolver exec-ctx))
+      (let [routes (get-in graph [:public-input :routes])
+            bound (into {}
+                        (keep (fn [{:keys [binding-id mode from]}]
+                                (when (and (= :resolved-value mode) (= [root []] (first from))
+                                           (authoring/inline-secret? exec-ctx root (get-in ctx [:bindings binding-id])))
+                                  [from binding-id])))
+                        (:dependencies graph))
+            versions (when (seq bound) (input-storage/binding-versions storage (zipmap (vals bound) (repeat root))))]
+        (into []
+              (keep (fn [{:keys [id name]}]
+                      (let [address [[root []] [id]]
+                            binding-id (bound address)
+                            version (get versions binding-id)
+                            route (get routes [name])]
+                        (cond
+                          (contains? (:hidden-input-addresses graph) address) nil
+                          version {:path [name] :binding-id binding-id :version-id version}
+                          (and (= address (:address route)) (= [:secret :text] (:type route))
+                               (free-field-route routes [name]))
+                          {:path [name] :slot-id id}))))
+              fields)))))
+
+
 (defn- read-projection
   [storage root editor? exec-ctx links?]
   (try
@@ -585,6 +614,8 @@
                                         fields (when (and editor? (= :available (:status view))) (visible-occupied-fields ctx graph))
                                         policies (when (and editable? (= :available (:status view)))
                                                    (editor-policies ctx graph view fields))
+                                        secrets (when (and exec-ctx editable? (= :available (:status view)))
+                                                  (vault-controls snapshot exec-ctx ctx graph root))
                                         labels (when (and editor? (not editable?) (= :available (:status view)))
                                                  (mapv #(select-keys % [:path :type]) fields))]
                                     {:owners (when links? (set (keys (:fns ctx))))
@@ -600,6 +631,7 @@
                                               basis (assoc :run-repeat basis)
                                               (seq labels) (assoc :bound-fields labels)
                                               (seq policies) (assoc :policies policies)
+                                              (seq secrets) (assoc :vault-controls secrets)
                                               (and editable? (= :available (:status view)))
                                               (assoc :occupied (occupied-editor-fields snapshot ctx graph fields)))}))))))
     (catch clojure.lang.ExceptionInfo error

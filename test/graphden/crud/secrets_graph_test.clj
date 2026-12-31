@@ -19,11 +19,13 @@
    NS stays parallel-safe."
   (:require
     [cheshire.core :as cheshire]
+    [clojure.string :as str]
     [clojure.test :refer [deftest is testing use-fixtures]]
     [graphden.auth.provider :as auth]
     [graphden.clients.vault :as vault]
     [graphden.crud.entities :as crud-entities]
     [graphden.crud.structured-authoring :as authoring]
+    [graphden.crud.structured-input :as structured]
     [graphden.executor.interface :as exec]
     [graphden.executor.registry.core :as registry]
     [graphden.executor.test-setup :as setup]
@@ -446,6 +448,36 @@
         owner (setup/create-composed-fn! (storage) (uniq "vf-db") (:id leaf))
         slot (authoring/secret-field *ctx* (:id leaf))]
     {:owner owner :slot (sp/read-entity (storage) :slot slot)}))
+
+
+(deftest inline-secret-editor-actions-test
+  (let [parent (first (filter :return-type-fn-id (sp/query-entities (storage) :fn {:name "sql-exec"})))
+        owner (:id (setup/create-composed-fn! (storage) (uniq "query") (:id parent)))
+        view (fn []
+               (request-scope *ctx* {:headers {"authorization" (str "Bearer " token)}}
+                              #(structured/read-input (storage) owner true *ctx*)))
+        field (first (:vault-controls (view)))
+        path (uniq "test/credential")]
+    (is (= [:password] (:path field)))
+    (is (uuid? (:slot-id field)))
+    (is (nil? (:vault-controls (structured/read-input (storage) owner false *ctx*))))
+    (with-fake-vault (fresh-vault)
+      (let [created (create-inline-binding! {:fn-id (str owner) :slot-id (str (:slot-id field)) :path path :value "initial"})
+            id (get-in created [:binding :id])
+            saved (view)
+            control (first (:vault-controls saved))
+            remove-input {:action "remove" :fn-id (str owner) :binding-id id}
+            preview (request! :post "/api/structured-input/preview" remove-input)
+            command (merge remove-input (select-keys preview [:expected-state :expected-version]))]
+        (is (:ok created))
+        (is (not (str/includes? (pr-str saved) path)))
+        (is (= (str (:binding-id control)) id))
+        (is (uuid? (:version-id control)))
+        (is (= (str (:version-id control)) (:expected-version preview)))
+        (is (not (:ok (request! :post "/api/structured-input/apply" (assoc command :expected-version (str (random-uuid)))))))
+        (is (= control (first (:vault-controls (view)))))
+        (is (:committed (request! :post "/api/structured-input/apply" command)))
+        (is (= [field] (:vault-controls (view))))))))
 
 
 (deftest rotate-inline-binding-happy-test

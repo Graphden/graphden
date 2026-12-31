@@ -10,7 +10,6 @@
     [graphden.input.read-view :as view]
     [graphden.input.rows :as rows]
     [graphden.input.storage :as inputs]
-    [graphden.packages.owned :as owned]
     [graphden.storage.graph-writer :as writer]
     [graphden.storage.protocol.core :as sp]
     [graphden.tenancy.context :as tenancy]
@@ -23,17 +22,8 @@
 
 
 (defn resolver-id
-  "Resolve the unique trusted Vault reader from this boot's native declarations."
   [ctx]
-  (let [signatures (::owned/native-signatures (meta (:base-fns ctx)))
-        [id & others] (keep (fn [[id {:keys [tags]}]]
-                              (when (and (contains? tags :admin-only-vault)
-                                         (not (contains? tags :secret-shape))
-                                         (authoring/vault-native? ctx id))
-                                id))
-                            signatures)]
-    (when-not (and (uuid? id) (empty? others)) (reject!))
-    id))
+  (or (authoring/vault-resolver ctx) (reject!)))
 
 
 (defn- check-target!

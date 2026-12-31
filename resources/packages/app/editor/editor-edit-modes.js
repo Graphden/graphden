@@ -416,25 +416,26 @@ function formWidgetName(node) {
 
 // Inline `:secret-path` form for a `[:secret T]`-typed slot. Two
 // fields: vault path + initial value. Submit posts to
-// /api/secret-bindings, which atomically writes the value to vault and
-// creates a `:vault-get`-resolver binding on (fn-id, slot-id). On
-// success the graph reloads so the new binding appears immediately on
-// the slot's edge.
-//
-// `opts.rotate` (with `opts.path`) reopens the SAME form on an existing
-// secret binding: the path is shown read-only, the one field is the new
-// value, Save PUTs /api/secret-bindings/:binding-id (a new KV v2 version
-// at the path — graphden unchanged), and Delete drops the binding (the
-// vault value is reclaimed once the tombstone GC purges it).
+// /api/secret-bindings. Rotation addresses the existing binding only.
+async function removeInlineSecret(arg, current) {
+  if (!current() || !confirm('Remove the secret binding from this input?')) return;
+  try {
+    const result = await submitStructuredCommand({action: 'remove', 'fn-id': arg['fn-id'],
+      'binding-id': arg['binding-id']}, arg['version-id'], current);
+    if (!result.ok) throw new Error();
+    await initGraph();
+  } catch (_) {
+    toast('Could not remove the secret binding. Refresh this function and try again.', 'error');
+  }
+}
+
 function enterSecretBindingEditMode(arg, anchorEl, opts) {
   if (!arg) return;
   const rotate = !!opts?.rotate;
   openInlineEditPopover({
     anchorEl,
     ariaLabel: rotate ? 'Rotate secret' : 'Bind secret to slot',
-    onDelete: (rotate && arg['binding-id'])
-      ? () => { if (typeof deleteUseSiteBinding === 'function') deleteUseSiteBinding(arg); }
-      : null,
+    onDelete: rotate && arg['version-id'] && opts.isCurrent ? () => removeInlineSecret(arg, opts.isCurrent) : null,
     makeControl(root) {
       // Wrap in a div so `openInlineEditPopover`'s `control.focus()`,
       // `control.addEventListener('keydown', …)` calls work — they
@@ -451,24 +452,19 @@ function enterSecretBindingEditMode(arg, anchorEl, opts) {
       const hint = document.createElement('div');
       hint.className = 'arg-value-edit-hint';
       hint.textContent = rotate
-        ? 'Secret binding — the value lives in OpenBao at this path. Enter a new value to rotate it (the previous version is kept).'
+        ? 'Enter a new value for this OpenBao secret. The previous version is kept.'
         : 'Secret-typed slot — value goes to OpenBao at the path below.';
       wrap.appendChild(hint);
       const pathLbl = document.createElement('label');
       pathLbl.className = 'arg-value-edit-hint';
       pathLbl.textContent = 'Vault path';
-      wrap.appendChild(pathLbl);
+      if (!rotate) wrap.appendChild(pathLbl);
       const pathInput = document.createElement('input');
       pathInput.type = 'text';
       pathInput.className = 'arg-value-edit-input';
       pathInput.placeholder = 'e.g. postgres/password';
       pathInput.dataset.secretField = 'path';
-      if (rotate) {
-        pathInput.value = opts?.path || '';
-        pathInput.readOnly = true;
-        pathInput.title = 'The path is the binding — Delete and bind again to move the secret';
-      }
-      wrap.appendChild(pathInput);
+      if (!rotate) pathLbl.appendChild(pathInput);
       const valLbl = document.createElement('label');
       valLbl.className = 'arg-value-edit-hint';
       valLbl.textContent = rotate ? 'New value (never displayed again)' : 'Initial value (never displayed again)';
@@ -477,7 +473,8 @@ function enterSecretBindingEditMode(arg, anchorEl, opts) {
       valInput.type = 'password';
       valInput.className = 'arg-value-edit-input';
       valInput.dataset.secretField = 'value';
-      wrap.appendChild(valInput);
+      valInput.autocomplete = 'new-password';
+      valLbl.appendChild(valInput);
       root.appendChild(wrap);
       setTimeout(() => { try { (rotate ? valInput : pathInput).focus(); } catch (_) {} }, 0);
       return wrap;
@@ -487,7 +484,8 @@ function enterSecretBindingEditMode(arg, anchorEl, opts) {
       const valInput = wrap.querySelector('[data-secret-field="value"]');
       const path = (pathInput?.value || '').trim();
       const value = valInput?.value || '';
-      if (!path) return { ok: false, error: 'Vault path is required.' };
+      if (opts?.isCurrent && !opts.isCurrent()) return {ok: false, error: 'Refresh the selected function.'};
+      if (!rotate && !path) return { ok: false, error: 'Vault path is required.' };
       if (!value) return { ok: false, error: rotate ? 'New value is required.' : 'Initial value is required.' };
       try {
         const r = rotate

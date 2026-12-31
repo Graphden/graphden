@@ -1,19 +1,6 @@
-// Inline secret binding e2e — the card's side of a `[:secret T]` slot
-// (editor-edit-modes.js `enterSecretBindingEditMode`, layout `secretRef`,
-// `PUT /api/secret-bindings/:binding-id`).
-//
-// Coverage:
-//   • A child of :sql-exec gets an inline secret on :password through the
-//     API (the same POST the Bind secret form makes).
-//   • The card shows the binding as `🔒 <path>` — the path, never the value.
-//   • Clicking it opens the SAME form in rotate mode: path read-only, a new
-//     value; Save → PUT 200 with a new KV version; the binding still points
-//     at the path.
-//   • Delete in that form drops the binding — the `+` is back.
-//
-// The CI stack requires Vault. Local hosts may opt into a whole-file skip with
-// GRAPHDEN_VAULT_OPTIONAL=1; form-only assertions live in lesson 16.
-//
+// Bind and rotate an inline secret through the input editor. The public
+// subtree must not carry the stored path or either secret value. Unlink
+// the exact saved version and check the field becomes writable again.
 // Run from this directory:  node edit-secret-inline.test.js
 // Exit code 0 = PASS, 1 = FAIL.
 
@@ -70,52 +57,39 @@ async function cleanup(page) {
     assert(fn, 'canonical created function identity');
     Object.assign(receipt, {'namespace-id': fn['namespace-id'], confirmed: true}); saveOwned();
     assert(fn, FN + ' created');
-    const sub = await api(page, 'GET', '/api/graph/entities?scope=subtree&root-id=' + fn.id);
-    const pwSlot = (sub.slots || []).find((s) => s.name === 'password');
-    assert(pwSlot, 'the :password slot is in the subtree');
-
-    const bound = await api(page, 'POST', '/api/secret-bindings',
-      {'fn-id': fn.id, 'slot-id': pwSlot.id, path: PATH, value: SECRET_INITIAL});
-    if (!bound || bound.ok !== true) {
-      if (process.env.GRAPHDEN_VAULT_OPTIONAL === '1') {
-        await cleanup(page);
-        console.log('SKIP: inline secret binding unavailable (GRAPHDEN_VAULT_OPTIONAL=1)');
-        await browser.close();
-        process.exit(0);
-      }
-      assert(false, 'POST /api/secret-bindings requires Vault in the CI stack: '
-        + JSON.stringify(bound).slice(0, 200));
+    const {openInputs, readInput} = require('./structured-input-helpers');
+    const control = async () => (await readInput(page, id))['vault-controls']?.find(row => row.path.join('.') === 'password');
+    const button = name => page.getByRole('button', {name, exact: true});
+    const save = () => page.click('.arg-value-edit-popover .arg-value-edit-btn:not(.arg-value-edit-btn-secondary):not(.arg-value-edit-btn-danger)');
+    const open = async () => {
+      await page.goto(BASE + '/?branch=main#fn:' + id);
+      await openInputs(page, id);
+    };
+    await open();
+    await button('Bind secret password').click();
+    await page.fill('[data-secret-field="path"]', PATH);
+    await page.fill('[data-secret-field="value"]', SECRET_INITIAL);
+    const [bound] = await Promise.all([
+      page.waitForResponse(r => r.request().method() === 'POST' && new URL(r.url()).pathname === '/api/secret-bindings'),
+      save(),
+    ]);
+    if (bound.status() === 503 && process.env.GRAPHDEN_VAULT_OPTIONAL === '1') {
+      await cleanup(page);
+      await browser.close();
+      console.log('SKIP: inline secret binding unavailable (GRAPHDEN_VAULT_OPTIONAL=1)');
+      process.exit(0);
     }
-    const bindingId = bound.binding.id;
-    console.log('  inline secret bound: ' + bindingId);
-
-    // ---- the card: 🔒 + path, never the value ----
-    await page.goto(BASE + '/?branch=main&t=' + Date.now().toString(36) + '#' + FN);
-    await page.waitForSelector('.arg-value-text[data-secret-ref="true"]', {timeout: 60000});
-    const card = await page.evaluate(() => {
-      const el = document.querySelector('.arg-value-text[data-secret-ref="true"]');
-      return {text: el.textContent, title: el.title, editable: el.classList.contains('arg-value-editable')};
-    });
-    assert(/^🔒 /.test(card.text) && card.text.includes(PATH.slice(0, 20)),
-      'the value node reads 🔒 + the path (got: ' + card.text + ')');
-    assert(![card.text, card.title].some(text => text.includes(SECRET_INITIAL)), 'the value itself is not on the card');
-    assert(card.editable && /rotate/i.test(card.title), 'the node is clickable and says it rotates (got: ' + card.title + ')');
-
-    assert(await page.evaluate(value => !document.body.textContent.includes(value)
-      && !Array.from(document.querySelectorAll('[title]')).some(el => el.title.includes(value)), SECRET_INITIAL),
-      'initial secret is absent from rendered text and titles');
-
-    // ---- rotate ----
-    await page.click('.arg-value-text[data-secret-ref="true"]');
-    await page.waitForSelector('.arg-value-edit-popover .arg-value-edit-secret-form-rotate', {timeout: 15000});
-    const form = await page.evaluate(() => {
-      const pop = document.querySelector('.arg-value-edit-popover');
-      const path = pop.querySelector('[data-secret-field="path"]');
-      return {path: path.value, readOnly: path.readOnly,
-              del: !!pop.querySelector('.arg-value-edit-btn-danger')};
-    });
-    assert(form.path === PATH && form.readOnly, 'the path is shown read-only: ' + JSON.stringify(form));
-    assert(form.del, 'the rotate form carries Delete');
+    assert(bound.ok(), 'Vault accepted the binding');
+    const bindingId = (await bound.json()).binding.id;
+    const saved = await control();
+    assert(saved['binding-id'] === bindingId && saved['version-id'], 'exact binding and version are visible');
+    await page.waitForFunction(() => !document.querySelector('.arg-value-edit-popover'));
+    await page.reload();
+    await openInputs(page, id);
+    await button('Rotate secret password').click();
+    await page.waitForSelector('.arg-value-edit-secret-form-rotate');
+    assert(await page.locator('[data-secret-field="path"]').count() === 0, 'rotation cannot change the path');
+    assert(await page.locator('[data-secret-field="value"]').inputValue() === '', 'rotation never preloads the secret');
     const rotated = page.waitForResponse((r) => /\/api\/secret-bindings\//.test(r.url()) && r.request().method() === 'PUT', {timeout: 30000});
     await page.fill('.arg-value-edit-popover [data-secret-field="value"]', SECRET_ROTATED);
     await page.click('.arg-value-edit-popover .arg-value-edit-btn:not(.arg-value-edit-btn-secondary):not(.arg-value-edit-btn-danger)');
@@ -128,24 +102,25 @@ async function cleanup(page) {
       && !Array.from(document.querySelectorAll('[title]')).some(el => el.title.includes(value))), [SECRET_INITIAL, SECRET_ROTATED]),
       'both secret versions are absent from rendered text and titles');
     const after = await api(page, 'GET', '/api/graph/entities?scope=subtree&root-id=' + fn.id);
-    const bnd = (after.bindings || []).find((b) => b.id === bindingId);
-    assert(bnd && bnd.value === PATH && bnd['resolver-fn-id'], 'the binding still points at the path with its resolver');
-    console.log('  rotate: PUT ok, version ' + body.version + ', binding unchanged');
+    const current = await control();
+    assert(current['binding-id'] === bindingId && current['version-id'] === saved['version-id'], 'rotation leaves the input unchanged');
+    assert([PATH, SECRET_INITIAL, SECRET_ROTATED].every(value => !JSON.stringify(after).includes(value)),
+      'subtree contains no Vault path or secret value');
 
     // ---- rejections over the API ----
     const plain = await api(page, 'PUT', '/api/secret-bindings/' + bindingId, {});
     assert(plain && plain.ok === false && /value/.test(plain.error || ''),
       'a rotate without a value is refused');
 
-    // ---- delete from the form ----
-    await page.click('.arg-value-text[data-secret-ref="true"]');
-    await page.waitForSelector('.arg-value-edit-popover .arg-value-edit-btn-danger', {timeout: 15000});
-    await page.click('.arg-value-edit-popover .arg-value-edit-btn-danger');
-    await page.waitForFunction(() => !document.querySelector('.arg-value-text[data-secret-ref="true"]')
-      && !!document.querySelector('.placeholder-binder[data-arg-name="password"]'), null, {timeout: 60000});
-    const gone = await api(page, 'GET', '/api/graph/entities?scope=subtree&root-id=' + fn.id);
-    assert(!(gone.bindings || []).some((b) => b.id === bindingId), 'the binding is deleted; the + is back');
-    console.log('  delete: binding gone, slot free again');
+    await button('Rotate secret password').click();
+    const [removed] = await Promise.all([
+      page.waitForResponse(r => new URL(r.url()).pathname === '/api/structured-input/apply'
+        && r.request().postDataJSON()['binding-id'] === bindingId),
+      page.click('.arg-value-edit-popover .arg-value-edit-btn-danger'),
+    ]);
+    assert(removed.ok() && removed.request().postDataJSON()['expected-version'] === saved['version-id'],
+      'remove checked the exact version');
+    assert((await control())?.['slot-id'], 'the secret field is free again');
 
     await cleanup(page);
     console.log('PASS');

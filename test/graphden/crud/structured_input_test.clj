@@ -3,6 +3,7 @@
     [cheshire.core :as json]
     [clojure.test :refer [deftest is testing]]
     [graphden.crud.entities.list :as entities]
+    [graphden.crud.structured-authoring :as authoring]
     [graphden.crud.structured-input :as structured]
     [graphden.crud.structured-input-bind :as bind]
     [graphden.crud.structured-input-change :as change]
@@ -14,6 +15,7 @@
     [graphden.input.descriptor :as descriptor]
     [graphden.input.inheritance :as inheritance]
     [graphden.input.read-view :as read-view]
+    [graphden.input.storage :as inputs]
     [graphden.packages.records.ids :as ids]))
 
 
@@ -495,3 +497,26 @@
     (is (= :remove (:operation reset)))
     (is (= (:id row) (get-in reset [:row :id])))
     (is (thrown? clojure.lang.ExceptionInfo (#'metadata/configure {} (bind-value "invalid") command)))))
+
+
+(deftest vault-actions-do-not-expose-the-resolver-or-its-argument
+  (let [[owner slot id version resolver] (repeatedly 5 random-uuid)
+        field {:id slot :name :credential :type [:secret :text]}
+        address [[owner []] [slot]]
+        row {:id id :fn-id owner :target-path [slot] :scope-path [] :expression-kind "value"
+             :value "private/db" :value-present true :resolver-fn-id resolver}
+        graph {:scopes {[] {:configured-contract {:fields [field]}}}
+               :public-input {:routes {[:credential] {:address address :type [:secret :text]
+                                                      :kind :input-field :whole-bindable? true}}}}
+        resolved (-> graph
+                     (assoc :dependencies [{:mode :resolved-value :binding-id id :from address}])
+                     (dissoc :public-input))
+        actions (fn [g r] (#'structured/vault-controls nil {} {:bindings {id r}} g owner))]
+    (with-redefs [authoring/vault-resolver (constantly resolver)
+                  inputs/binding-versions (fn [_ bindings] (is (= {id owner} bindings)) {id version})]
+      (is (= [{:path [:credential] :slot-id slot}] (actions graph nil)))
+      (is (= [{:path [:credential] :binding-id id :version-id version}] (actions resolved row)))
+      (is (empty? (actions (assoc resolved :hidden-input-addresses #{address}) row)))
+      (doseq [patch [{:fn-id (random-uuid)} {:resolver-fn-id (random-uuid)}
+                     {:scope-path [(random-uuid)]} {:required true} {:value-present false}]]
+        (is (empty? (actions resolved (merge row patch))))))))

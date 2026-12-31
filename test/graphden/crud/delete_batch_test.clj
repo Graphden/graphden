@@ -3,11 +3,14 @@
     [clojure.test :refer [deftest is]]
     [graphden.crud.entities.delete-batch :as batch]
     [graphden.crud.entities.function-batch-budget :as budget]
+    [graphden.crud.entities.input-references :as input-refs]
     [graphden.crud.entities.invalidation :as invalidation]
     [graphden.crud.type-check :as type-check]
     [graphden.executor.browser-input :as browser-input]
     [graphden.executor.browser-source :as source]
     [graphden.executor.compile-runtime :as runtime]
+    [graphden.input.migration :as migration]
+    [graphden.storage.graph-writer :as writer]
     [graphden.storage.protocol.core :as sp]
     [graphden.storage.tx :as tx]
     [graphden.tenancy.context :as tenancy]))
@@ -112,3 +115,36 @@
              (is (= (* 2 (count rows)) (count all)))
              (is (= (set (keys rows)) (set (mapcat identity @calls))))
              (is (every? (fn [ids] (<= (count ids) 512)) @calls))))))))
+
+
+(deftest generated-input-retirement-batches-reads-and-preserves-shared-targets
+  (let [owners (mapv (fn [_]
+                       (let [row {:id (random-uuid)}]
+                         (assoc row :input-type-fn-id (:id (migration/input-type-record row))))) (range 64))
+        [shared linked typed inherited] (map :input-type-fn-id owners)
+        live (random-uuid)
+        rows {:fn [{:id live :input-type-fn-id shared}
+                   {:id (random-uuid) :return-type-fn-id typed}]
+              :input-binding [{:fn-id live :resolver-fn-id linked}
+                              {:fn-id (random-uuid) :ref-fn-id (:input-type-fn-id (last owners))}]
+              :slot [{:type-fn-id inherited}]}
+        calls (atom [])
+        authorized (atom #{})
+        removed (atom #{})]
+    (with-redefs [tenancy/current-platform-tier? (constantly true)
+                  tenancy/tenancy-addon-active? (constantly false)
+                  sp/read-entities (fn [_ entity ids]
+                                     (swap! calls conj entity)
+                                     (into {} (map (fn [id] [id {:id id}])) ids))
+                  sp/query-entities (fn [_ entity where]
+                                      (let [[field ids] (first where)
+                                            wanted (set ids)]
+                                        (swap! calls conj [entity field])
+                                        (filterv #(wanted (field %)) (rows entity))))
+                  writer/assert-write-authorized! (fn [_ _ _ id] (swap! authorized conj id))
+                  sp/delete-entity (fn [_ _ id] (swap! removed conj id))]
+      (binding [sp/*max-batch-size* 64]
+        (input-refs/retire-inputs! {} owners))
+      (is (= 10 (count @calls)))
+      (is (= (set (map :input-type-fn-id (drop 4 owners))) @removed))
+      (is (= @authorized @removed)))))

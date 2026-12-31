@@ -38,18 +38,36 @@
     (throw (ex-info "A structured input still uses this function" {:type :graph-write/functions-in-use}))))
 
 
-(defn retire-input!
-  "Inside the writer, after tombstoning the owner, retire only its own
-   generated input. An inherited or shared declaration must remain live."
-  [storage {:keys [input-type-fn-id namespace-id org-id] :as owner}]
-  (when (and input-type-fn-id (= input-type-fn-id (:id (migration/input-type-record owner))))
-    (when-let [row (sp/read-entity storage :fn input-type-fn-id)]
-      (when (and (nil? (:name row)) (empty? (:parent-ids row))
-                 (= namespace-id (:namespace-id row)) (= org-id (:org-id row))
-                 (not (referenced? storage #{input-type-fn-id}))
-                 (empty? (sp/query-entities storage :slot {:type-fn-id input-type-fn-id}))
-                 (not-any? #(seq (sp/query-entities storage :fn {% input-type-fn-id}))
-                           [:return-type-fn-id :base-fn-id :element-fn-id]))
-        (writer/assert-write-authorized! storage :fn row input-type-fn-id)
-        (when-not (sp/delete-entity storage :fn input-type-fn-id)
-          (deny!))))))
+(defn- retained-inputs
+  [storage ids]
+  (let [targets (vec ids)
+        linked (if (or (authority/operations (versioned/unwrap storage))
+                       (tenancy/tenancy-addon-active?) (not (tenancy/current-platform-tier?)))
+                 ;; The authority exposes only a yes/no answer per deletion set.
+                 (into #{} (filter #(referenced? storage #{%})) ids)
+                 (references/live-input-targets #(sp/query-entities storage %1 %2) ids #{}))]
+    (reduce (fn [used [entity field]]
+              (into used (map field) (sp/query-entities storage entity {field targets})))
+            linked [[:slot :type-fn-id] [:fn :return-type-fn-id] [:fn :base-fn-id] [:fn :element-fn-id]])))
+
+
+(defn retire-inputs!
+  "After owner tombstones, resolve generated declarations together. Preserve
+   shared and inherited inputs and authorize each actual removal separately."
+  [storage owners]
+  (let [candidates (into {} (keep (fn [{:keys [input-type-fn-id] :as owner}]
+                                    (when (and input-type-fn-id (= input-type-fn-id (:id (migration/input-type-record owner))))
+                                      [input-type-fn-id owner]))) owners)]
+    (doseq [batch (partition-all sp/*max-batch-size* (keys candidates))]
+      (let [rows (sp/read-entities storage :fn (vec batch))
+            ids (into #{} (filter (fn [id]
+                                    (let [row (get rows id)
+                                          owner (get candidates id)]
+                                      (and row (nil? (:name row)) (empty? (:parent-ids row))
+                                           (= (:namespace-id owner) (:namespace-id row))
+                                           (= (:org-id owner) (:org-id row)))))) batch)
+            used (when (seq ids) (retained-inputs storage ids))]
+        (doseq [id ids :when (not (contains? used id))]
+          (writer/assert-write-authorized! storage :fn (get rows id) id)
+          (when-not (sp/delete-entity storage :fn id)
+            (deny!)))))))

@@ -286,7 +286,7 @@
                                                          {:type :graph-write/secret-delete}))))
                                      (input-refs/assert-unused! storage #{id})
                                      (when (sp/delete-entity storage :fn id)
-                                       (input-refs/retire-input! storage row)
+                                       (input-refs/retire-inputs! storage [row])
                                        true))
                                  (sp/delete-entity storage :fn id)))
             (sp/delete-entity storage et id)))

@@ -40,18 +40,28 @@
     #{}))
 
 
+(defn live-input-targets
+  "Return the referenced subset, ignoring bindings of absent owners.
+   Exclude only owners guaranteed to be deleted together, never a set of
+   declarations merely being considered for retirement."
+  [query ids excluded]
+  (if (seq ids)
+    (let [targets (vec ids)
+          declared (into #{} (comp (remove #(excluded (:id %))) (map :input-type-fn-id))
+                         (query :fn {:input-type-fn-id targets}))
+          links (for [field [:ref-fn-id :resolver-fn-id :type-override-fn-id]
+                      row (query :input-binding {field targets})
+                      :when (not (excluded (:fn-id row)))]
+                  [(:fn-id row) (field row)])
+          owners (into #{} (map first) links)
+          live (when (seq owners)
+                 (into #{} (map :id) (query :fn {:id (vec owners)})))]
+      (into declared (keep (fn [[owner target]] (when (contains? live owner) target))) links))
+    #{}))
+
+
 (defn live-input-use?
   "Check resolved references outside the complete deletion set. Only a
-   boolean crosses the authorization boundary. Detached binding identities
-   whose owner is tombstoned no longer keep a target live."
+   boolean crosses the authorization boundary."
   [query ids]
-  (let [targets (vec ids)]
-    (boolean
-      (and (seq targets)
-           (or (some #(not (contains? ids (:id %))) (query :fn {:input-type-fn-id targets}))
-               (let [owners (into #{}
-                                  (comp (mapcat #(query :input-binding {% targets}))
-                                        (map :fn-id)
-                                        (remove ids))
-                                  [:ref-fn-id :resolver-fn-id :type-override-fn-id])]
-                 (and (seq owners) (seq (query :fn {:id (vec owners)})))))))))
+  (boolean (seq (live-input-targets query ids ids))))

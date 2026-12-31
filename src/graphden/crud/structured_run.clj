@@ -240,15 +240,15 @@
 
 
 (defn- configured-data-return
-  "Check public arguments and the projected result separately. A closed
-   Hiccup component has only JVM intermediates. Keep its effects on the
-   execution plan so the normal confirmation and runtime guards apply."
+  "Check public arguments and the projected result separately. Hiccup
+   intermediates stay on the JVM even when the caller provides data. Keep
+   effects on the plan for confirmation and runtime checks."
   [analysis]
   (let [root (get-in analysis [:scopes []])
         result (get-in root [:signature :return])
         closed? (= {} (get-in analysis [:public-input :root :type]))]
     (cond
-      (and closed? (empty? (:closures analysis)) (hiccup-result? result))
+      (and (empty? (:closures analysis)) (hiccup-result? result))
       (projected-field (validator/checked-type result))
 
       (every? #(= #{} (get-in % [:signature :effects])) (vals (:scopes analysis)))
@@ -400,7 +400,7 @@
         result-type (input/call-with-types
                       frozen
                       (fn []
-                        (check-input-contract! (get-in surface [:root :type]))
+                        (check-input-contract! (wire-values/argument-type surface))
                         (if-let [configured-return (configured-data-return analysis)]
                           (do (run! #(check-jvm-signature! (:signature %)) (vals (:scopes analysis)))
                               configured-return)
@@ -562,19 +562,31 @@
   (let [native (:root-entry signature-source)
         ;; An unbound callback has no execution target yet. Authoring still
         ;; requires a native JVM implementation and a pure generic contract.
-        open? (and (= :unknown (:execution signature))
-                   (some types/fn-type? (vals (:args signature)))
-                   (parameter-template? signature configured-contract))
+        pending-callback? (and (= :unknown (:execution signature))
+                               (some types/fn-type? (vals (:args signature))))
+        open? (and pending-callback? (parameter-template? signature configured-contract))
         propagated? (and (some? (:return native))
                          (= [:secret (:return native)] (:return signature))
                          (some (fn [{:keys [name type]}]
                                  (= [:secret :text] type (get-in native [:args name]) (get-in signature [:args name])))
                                (:fields configured-contract)))]
-    (when open? (check-jvm-signature! native))
-    (check-template! (cond-> signature
-                       propagated? (assoc :return (:return native))
-                       open? (assoc :execution (:execution native)))
-                     configured-contract)))
+    ;; A native callable result is an internal value. Deriving an empty
+    ;; child neither invokes the implementation nor exposes its handle.
+    ;; Require the original declaration, with no inferred input overrides.
+    (if (and (types/fn-type? (:return signature))
+             (= (:return signature) (:return native))
+             (= (:args native) (:args signature)
+                (into {} (map (juxt :name :type)) (:fields configured-contract))))
+      (do
+        (check-jvm-signature! native)
+        (check-jvm-signature! (cond-> signature pending-callback? (assoc :execution (:execution native))))
+        true)
+      (do
+        (when open? (check-jvm-signature! native))
+        (check-template! (cond-> signature
+                           propagated? (assoc :return (:return native))
+                           open? (assoc :execution (:execution native)))
+                         configured-contract)))))
 
 
 (defn authorable-package-root?

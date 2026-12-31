@@ -129,3 +129,19 @@
     (doseq [patch [{:address [[(random-uuid) []] []]} {:expected-type :any}
                    {:additional-types [:text]} {:kind :other} {:trigger :invoke}]]
       (is (not (::run/open-callback? (inspect (update-in graph [:obligations 0] merge patch))))))))
+
+
+(deftest internal-handles-require-the-original-native-contract
+  (let [signature {:args {:port :int} :return [:fn {} :bool #{} #{:jvm-server}]
+                   :effects #{} :execution #{:jvm-server}}
+        scope {:signature signature :signature-source {:root-entry signature}
+               :configured-contract {:fields [{:name :port :type :int}]}}
+        check #'run/check-package-template!]
+    (is (check scope))
+    (doseq [[path value] [[[:signature :effects] :unknown]
+                          [[:signature :execution] #{:browser}]
+                          [[:signature-source :root-entry :effects] :unknown]
+                          [[:signature-source :root-entry :args] {}]
+                          [[:signature-source :root-entry :return] :text]
+                          [[:configured-contract :fields] []]]]
+      (is (thrown? clojure.lang.ExceptionInfo (check (assoc-in scope path value))) (str path)))))

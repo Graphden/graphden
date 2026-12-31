@@ -4,8 +4,10 @@
     [clojure.test :refer [deftest is use-fixtures]]
     [graphden.auth.provider :as auth]
     [graphden.crud.fn-execution :as fn-execution]
+    [graphden.crud.structured-authoring :as authoring]
     [graphden.crud.structured-run :as run]
     [graphden.input.access :as access]
+    [graphden.input.read-view :as view]
     [graphden.input.route-mounts :as mounts]
     [graphden.packages.records.ids :as ids]
     [graphden.storage.protocol.core :as sp]
@@ -104,7 +106,7 @@
       (is (thrown? clojure.lang.ExceptionInfo (prepare unsafe [1]))))))
 
 
-(deftest closed-hiccup-run-preserves-effects-and-rejects-opaque-output
+(deftest hiccup-run-preserves-effects-and-rejects-opaque-output
   (let [signature {:execution #{:jvm-server} :effects #{:env}
                    :return [:union :null :text :int :float :bool [:list :any] :hiccup-raw-string]}
         analysis {:public-input {:root {:type {}}}
@@ -119,7 +121,12 @@
       (is (= result ((:invoke (prepare unrelated-id result)) {} {}))))
     (is (= result ((:invoke prepared) {} {})))
     (is (thrown? clojure.lang.ExceptionInfo ((:invoke (prepare analysis [:div {} (Object.)])) {} {})))
-    (doseq [unsafe [(assoc-in analysis [:public-input :root :type] {:input :text})
+    (doseq [field [:text :any]]
+      (let [open (assoc analysis :public-input
+                        {:root {:type {:input field}}
+                         :routes {[:input] {:kind :input-field :type field :required false}}})]
+        (is (= result ((:invoke (prepare open result)) {:input "label"} {})))))
+    (doseq [unsafe [(assoc-in analysis [:public-input :root :type] {:input :input-stream})
                     (assoc analysis :closures {:callback {}})
                     (assoc-in analysis [:scopes [] :signature :execution] #{:browser})
                     (assoc-in analysis [:scopes [] :signature :return] [:list :any])]]
@@ -246,3 +253,38 @@
                                                        :input-type-fn-id (:input-type-fn-id (sp/read-entity storage :fn floor))
                                                        :return-type-fn-id (ids/primitive-fn-id :int)}))]
         (is (= "structured-input-unavailable" (get-in (post broken {:number 2.5}) [:error-data :reason])))))))
+
+
+(deftest runs-a-component-list-with-open-optional-inputs
+  (let [{:keys [storage ctx]} golden/*bootstrap*
+        child (fn [parent]
+                (let [record (:input-type-fn-id (sp/read-entity storage :fn parent))]
+                  (:id (sp/create-entity storage :fn {:name (str "example-" (random-uuid))
+                                                      :parent-ids [parent] :input-type-fn-id record}))))
+        cons-id (ids/fn-id "core.collections" :cons)
+        hiccup (ids/fn-id "web.html" :hiccup)
+        root (binding [access/*offline?* true]
+               (let [button (child (ids/fn-id "web.components" :button))
+                     items (child cons-id)
+                     stack (child (ids/fn-id "web.components" :stack))]
+                 (sp/create-entities storage :input-binding
+                                     [{:fn-id items :scope-path [] :target-path [(ids/slot-id cons-id :coll)]
+                                       :expression-kind "value" :value-present true :value []}
+                                      {:fn-id items :scope-path [] :target-path [(ids/slot-id cons-id :item)]
+                                       :expression-kind "ref" :value-present false :ref-fn-id button}
+                                      {:fn-id stack :scope-path [] :target-path [(ids/slot-id hiccup :children)]
+                                       :expression-kind "ref" :value-present false :ref-fn-id items}])
+                 stack))
+        plan (run/plan ctx root {})
+        result ((:invoke plan) {} ctx)]
+    (is (= "div" (name (first result))))
+    (is (some #(and (vector? %) (= "button" (some-> % first name))) (drop 2 result)))))
+
+
+(deftest editing-a-service-template-does-not-expose-its-handle
+  (let [{:keys [storage ctx]} golden/*bootstrap*
+        parent (ids/fn-id "web.http" :http-server)
+        frozen (view/collect storage parent (constantly nil))]
+    (is (#'authoring/extension-contract? ctx frozen parent))
+    (is (run/authorable-package-root? ctx frozen parent))
+    (is (nil? (:runnable (run/editor-input ctx frozen parent))))))

@@ -205,3 +205,15 @@
       (is (thrown? clojure.lang.ExceptionInfo (decode v))))
     (is (thrown? clojure.lang.ExceptionInfo
           (wire/decode-arguments formats {:options (browser-wire/encode-input-value {:payload (random-uuid)})})))))
+
+
+(deftest unconstrained-run-fields-accept-only-bounded-json
+  (let [field {:kind :input-field :type :any :required false}
+        formats (wire/argument-formats {:root {:type {:attrs :any :nested {:label :any}}}
+                                        :routes {[:attrs] field [:nested :label] field}})
+        args {:attrs {:class "primary"} :nested {:label "Save"}}]
+    (is (= {[:attrs] :jsonb [:nested :label] :jsonb} formats))
+    (is (= args (wire/decode-arguments formats args)))
+    (is (= {} (wire/decode-arguments formats {})))
+    (doseq [invalid [(Object.) identity #{1} {:a 1 "a" 2}]]
+      (is (thrown? clojure.lang.ExceptionInfo (wire/decode-arguments formats {:attrs invalid}))))))

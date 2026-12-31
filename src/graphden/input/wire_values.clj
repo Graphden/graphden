@@ -81,6 +81,19 @@
         nil))))
 
 
+(defn argument-type
+  "Optional, individually addressable data fields may accept bounded JSON.
+   Keep opaque records, required inputs and output contracts unchanged."
+  [surface]
+  (reduce-kv (fn [t path {:keys [kind type required]}]
+               (if (and (= :input-field kind) (false? required)
+                        (= :any type) (= :any (get-in t path)))
+                 (assoc-in t path :jsonb)
+                 t))
+             (types/resolve-alias (get-in surface [:root :type]))
+             (:routes surface)))
+
+
 (defn- json-formats
   "Opaque records may have no individual routes for their JSON fields."
   [formats path t]
@@ -92,7 +105,7 @@
 
 (defn argument-formats
   [surface]
-  (into (json-formats {} [] (types/resolve-alias (get-in surface [:root :type])))
+  (into (json-formats {} [] (argument-type surface))
         (keep (fn [[path {:keys [kind type]}]]
                 (when (= :input-field kind)
                   (cond

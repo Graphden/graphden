@@ -364,7 +364,8 @@
         analyze (fn [_ snapshot root]
                   (is (= owner root))
                   (assoc (inspect snapshot root) :compiled-input? true))]
-    (with-redefs [run/checked-analysis analyze
+    (with-redefs [run/editor-analysis analyze
+                  run/checked-analysis analyze
                   structured/analyze (fn [& _] (throw (AssertionError. "Lost the native signature")))]
       (let [row (bind/checked-row {} ctx command id)
             post (assoc-in ctx [:bindings id] row)

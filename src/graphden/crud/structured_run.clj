@@ -307,6 +307,22 @@
   (and (callable-leaf? field) (= #{} (types/fn-effects type))))
 
 
+(defn- open-callback-analysis
+  "Only unfilled public inputs may still require validation. A check on
+   a stored binding or a private scope must never become an editing offer."
+  [{:keys [obligations] :as analysis}]
+  (let [leaves (public-leaves analysis)
+        by-address (into {} (map (juxt :address :type)) leaves)]
+    (if (and (seq obligations) (some callable-leaf? leaves)
+             (every? (fn [{:keys [id address expected-type additional-types kind trigger]}]
+                       (and address (= :value-type kind) (= :field-read trigger) (= [address kind trigger] id)
+                            (empty? additional-types) (some? expected-type)
+                            (= expected-type (get by-address address))))
+                     obligations))
+      (assoc analysis ::open-callback? true)
+      analysis)))
+
+
 (defn- inspect-input
   "Open callback slots can be inspected before they have a runtime validator.
    Only compiled inputs can proceed to an invocation."
@@ -321,7 +337,7 @@
                    (= :supplied-callable-validation-required code)
                    (= :checked (:status analysis))
                    (some callable-leaf? (public-leaves analysis)))
-            {:analysis analysis}
+            {:analysis (open-callback-analysis analysis)}
             (throw e)))))))
 
 
@@ -451,6 +467,18 @@
       (catch clojure.lang.ExceptionInfo error (rejection error) nil))))
 
 
+(defn editor-analysis
+  "Inspect a prospective edit without building a Run offer. Retain the
+   checked native types when only an open callback prevents compilation."
+  [ctx frozen root]
+  (when ctx
+    (try
+      (authorize-dependencies! ctx [root])
+      (let [{:keys [analysis]} (inspect-input ctx frozen root)]
+        (when (or (:compiled-input? analysis) (::open-callback? analysis)) analysis))
+      (catch clojure.lang.ExceptionInfo error (rejection error) nil))))
+
+
 (defn editor-input
   "Inspect open callable fields before building validators for JSON execution."
   [ctx frozen root]
@@ -532,12 +560,21 @@
    only for that exact propagation. The execution signature stays marked."
   [{:keys [signature signature-source configured-contract]}]
   (let [native (:root-entry signature-source)
+        ;; An unbound callback has no execution target yet. Authoring still
+        ;; requires a native JVM implementation and a pure generic contract.
+        open? (and (= :unknown (:execution signature))
+                   (some types/fn-type? (vals (:args signature)))
+                   (parameter-template? signature configured-contract))
         propagated? (and (some? (:return native))
                          (= [:secret (:return native)] (:return signature))
                          (some (fn [{:keys [name type]}]
                                  (= [:secret :text] type (get-in native [:args name]) (get-in signature [:args name])))
                                (:fields configured-contract)))]
-    (check-template! (cond-> signature propagated? (assoc :return (:return native))) configured-contract)))
+    (when open? (check-jvm-signature! native))
+    (check-template! (cond-> signature
+                       propagated? (assoc :return (:return native))
+                       open? (assoc :execution (:execution native)))
+                     configured-contract)))
 
 
 (defn authorable-package-root?

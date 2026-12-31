@@ -11,7 +11,7 @@
 // Exit code 0 = PASS, 1 = FAIL.
 
 const {chromium} = require('playwright');
-const {assert, newContext, api, getEntities, deleteFnByName} =
+const {assert, newContext, api, nodeApi} =
   require('./edit-test-helpers');
 
 const BASE = process.env.GRAPHDEN_URL || 'http://localhost:9002';
@@ -55,17 +55,29 @@ function readPicker(page) {
 (async () => {
   const {browser, page} = await newContext(chromium, {boot: false});
   console.log('fn-picker-tiers — Explorer-shaped list: tiers as chips, folds, exact match, narrowing');
+  const created = new Set();
+  async function extend(parent, name) {
+    const response = await nodeApi('POST', '/api/entities/fn',
+      new URLSearchParams({name, 'parent-ids': parent.id}).toString());
+    const id = response.headers.get('X-Graphden-Created-Id');
+    assert(response.ok && /^[a-f0-9-]{36}$/.test(id || ''), 'extend callback template HTTP ' + response.status);
+    created.add(id);
+    return {id};
+  }
+  async function cleanup() {
+    for (const id of created) {
+      const removed = await nodeApi('DELETE', '/api/entities/fn/' + id);
+      assert(removed.ok, 'picker fixture cleanup HTTP ' + removed.status);
+      created.delete(id);
+    }
+  }
   try {
     const found = await api(page, 'GET', '/api/graph/entities?scope=search&q=' + encodeURIComponent('core.hof/map'));
     const matches = found.fns.filter(f => f.name === 'map');
     assert(matches.length === 1, 'unique core.hof/map resolved');
     const [map] = matches;
-    await api(page, 'POST', '/api/entities/fn', 'name=' + OPEN + '&parent-ids=' + map.id);
-    await api(page, 'POST', '/api/entities/fn', 'name=' + TEXT + '&parent-ids=' + map.id);
-    const textFn = (await getEntities(page, TEXT)).fns.find((f) => f.name === TEXT);
-    assert(textFn, TEXT + ' created');
-    const freeFn = (await getEntities(page, OPEN)).fns.find(f => f.name === OPEN);
-    assert(freeFn, OPEN + ' created');
+    const freeFn = await extend(map, OPEN);
+    const textFn = await extend(map, TEXT);
     await writeInput(page, {action: 'bind', 'fn-id': textFn.id, path: ['coll'], value: ['graph', 'den']});
 
     // ---- OPEN: a free type variable ----
@@ -121,14 +133,15 @@ function readPicker(page) {
       'str-upper (one text arg) is an exact fit for (item:text): ' + JSON.stringify(su));
     await page.keyboard.press('Escape');
 
-    await deleteFnByName(page, OPEN);
-    await deleteFnByName(page, TEXT);
+    await page.close();
+    await cleanup();
     console.log('✓ fn-picker-tiers verified — chips / folds / exact match / narrowing');
     await browser.close();
     process.exit(0);
   } catch (e) {
     console.error('FAIL:', e.message);
-    try { await deleteFnByName(page, OPEN); await deleteFnByName(page, TEXT); } catch (_) {}
+    await page.close().catch(() => {});
+    await cleanup().catch(error => console.error(error.message));
     await browser.close();
     process.exit(1);
   }

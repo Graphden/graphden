@@ -50,6 +50,14 @@
       (= action :configure) (update :previous normalize-policy))))
 
 
+(defn- proposal-analysis
+  [before exec-ctx proposed fn-id]
+  (cond
+    (:compiled-input? before) (run/compiled-analysis exec-ctx proposed fn-id)
+    (::run/open-callback? before) (run/editor-analysis exec-ctx proposed fn-id)
+    :else (structured/analyze proposed fn-id)))
+
+
 (defn- proposal
   [exec-ctx ctx {:keys [fn-id path new-name]}]
   (context/call-with-types
@@ -68,9 +76,7 @@
               _ (when (seq others) (reject! :input/binding-conflict "This input has competing names"))
               new-path (conj (pop path) (keyword new-name))
               resolve-after (fn [proposed]
-                              (let [after (if (:compiled-input? before)
-                                            (run/compiled-analysis exec-ctx proposed fn-id)
-                                            (structured/analyze proposed fn-id))]
+                              (let [after (proposal-analysis before exec-ctx proposed fn-id)]
                                 (structured/rename-address proposed after new-path)))
               resets? (when existing
                         (try
@@ -111,9 +117,7 @@
             proposed (if (= operation :remove)
                        (update ctx :bindings dissoc (:id row))
                        (assoc-in ctx [:bindings (:id row)] row))
-            after (if (:compiled-input? before)
-                    (run/compiled-analysis exec-ctx proposed fn-id)
-                    (structured/analyze proposed fn-id))]
+            after (proposal-analysis before exec-ctx proposed fn-id)]
         (when-not (= address (structured/rename-address proposed after path))
           (reject! :input/unproven-bind "The configured input cannot be verified"))
         {:row (if (= operation :remove) existing row) :operation operation :path path :patch patch}))))

@@ -98,7 +98,7 @@
   "Use the inspector's compiled input when available. Inherited native
    arguments may need their implementation signature even without references."
   [exec-ctx ctx owner]
-  (or (run/compiled-analysis exec-ctx ctx owner)
+  (or (run/editor-analysis exec-ctx ctx owner)
       (context/call-with-types ctx #(analyze ctx owner))))
 
 
@@ -152,7 +152,7 @@
 (defn- checked-projection?
   [graph]
   (and (checked-surface? graph)
-       (or (:compiled-input? graph) (empty? (:obligations graph)))))
+       (or (:compiled-input? graph) (::run/open-callback? graph) (empty? (:obligations graph)))))
 
 
 (defn- deferred-public-fields

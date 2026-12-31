@@ -102,3 +102,30 @@
     (is (thrown? clojure.lang.ExceptionInfo (check (assoc-in scope [:signature-source :root-entry :args] {}))))
     (is (thrown? clojure.lang.ExceptionInfo (check (assoc-in scope [:signature :return] [:secret :text]))))
     (is (thrown? clojure.lang.ExceptionInfo (#'run/check-input-contract! (get-in scope [:signature :return]))))))
+
+
+(deftest unbound-callback-requires-a-verified-native-execution-target
+  (let [args '{:f [:fn {:entry t} r :any :unknown] :xs [:list t]}
+        scope {:signature {:args args :return '[:list r] :effects #{} :execution :unknown}
+               :signature-source {:root-entry {:effects #{} :execution #{:jvm-server}}}
+               :configured-contract {:type args :fields (mapv (fn [[k t]] {:name k :type t}) args)}}
+        check #'run/check-package-template!]
+    (is (check scope))
+    (is (thrown? clojure.lang.ExceptionInfo (check (assoc-in scope [:signature-source :root-entry :execution] :unknown))))
+    (is (thrown? clojure.lang.ExceptionInfo (check (assoc-in scope [:signature :effects] #{:network}))))
+    (is (thrown? clojure.lang.ExceptionInfo (check (assoc-in scope [:signature :return] '[:list other]))))))
+
+
+(deftest only-public-callback-obligations-allow-editing-without-compilation
+  (let [address [[(random-uuid) []] [(random-uuid)]]
+        t '[:fn {:item v} r :any :unknown]
+        field {:kind :input-field :address address :type t}
+        obligation {:id [address :value-type :field-read] :address address :kind :value-type
+                    :trigger :field-read :expected-type t}
+        graph {:public-input {:root {:fields [field]}} :obligations [obligation]}
+        inspect #'run/open-callback-analysis]
+    (is (::run/open-callback? (inspect graph)))
+    (is (nil? (:compiled-input? (inspect graph))))
+    (doseq [patch [{:address [[(random-uuid) []] []]} {:expected-type :any}
+                   {:additional-types [:text]} {:kind :other} {:trigger :invoke}]]
+      (is (not (::run/open-callback? (inspect (update-in graph [:obligations 0] merge patch))))))))

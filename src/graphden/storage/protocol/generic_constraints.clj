@@ -110,10 +110,10 @@
   "The storage's own execution-graph closure of `fn-id` — ONE recursive
    CTE plus a handful of bulk loads, whatever the graph's size (the
    path the executor compiles from). Empty when the fn does not exist."
-  [storage fn-id]
+  [resolve-graph fn-id]
   (closure-index
     (try
-      (sp/resolve-execution-graph storage fn-id)
+      (resolve-graph fn-id)
       (catch clojure.lang.ExceptionInfo e
         (when-not (= :not-found (:type (ex-data e))) (throw e))
         nil))))
@@ -134,48 +134,52 @@
    resolver does not chase) are resolved in one batched name query per
    round; a fn reached only that way gets its own closure loaded and
    the walk continues, until no new fn appears."
-  [storage owner-fn-id]
-  (loop [idx (load-closure storage owner-fn-id)
-         to-visit (conj clojure.lang.PersistentQueue/EMPTY owner-fn-id)
-         visited #{}
-         pending-names #{}]
-    (if-let [current (peek to-visit)]
-      (if (contains? visited current)
-        (recur idx (pop to-visit) visited pending-names)
-        (let [{:keys [ids constraint-names]} (fn-dependency-edges idx current)]
-          (recur idx
-                 (into (pop to-visit) (remove visited) ids)
-                 (conj visited current)
-                 (into pending-names constraint-names))))
-      ;; Round done — resolve the constraint-named type-rows seen so far;
-      ;; anything new is a fresh frontier (with its closure loaded).
-      (let [name-ids (if (empty? pending-names)
-                       #{}
-                       (into #{}
-                             (keep :id)
-                             (sp/query-entities storage :fn {:name (vec pending-names)})))
-            fresh (remove visited name-ids)]
-        (if (empty? fresh)
-          (disj visited owner-fn-id)
-          (recur (reduce (fn [i fid] (merge-index i (load-closure storage fid))) idx fresh)
-                 (into clojure.lang.PersistentQueue/EMPTY fresh)
-                 visited
-                 #{}))))))
+  ([storage owner-fn-id]
+   (dependency-closure storage owner-fn-id #(sp/resolve-execution-graph storage %)))
+  ([storage owner-fn-id resolve-graph]
+   (loop [idx (load-closure resolve-graph owner-fn-id)
+          to-visit (conj clojure.lang.PersistentQueue/EMPTY owner-fn-id)
+          visited #{}
+          pending-names #{}]
+     (if-let [current (peek to-visit)]
+       (if (contains? visited current)
+         (recur idx (pop to-visit) visited pending-names)
+         (let [{:keys [ids constraint-names]} (fn-dependency-edges idx current)]
+           (recur idx
+                  (into (pop to-visit) (remove visited) ids)
+                  (conj visited current)
+                  (into pending-names constraint-names))))
+       ;; Round done — resolve the constraint-named type-rows seen so far;
+       ;; anything new is a fresh frontier (with its closure loaded).
+       (let [name-ids (if (empty? pending-names)
+                        #{}
+                        (into #{}
+                              (keep :id)
+                              (sp/query-entities storage :fn {:name (vec pending-names)})))
+             fresh (remove visited name-ids)]
+         (if (empty? fresh)
+           (disj visited owner-fn-id)
+           (recur (reduce (fn [i fid] (merge-index i (load-closure resolve-graph fid))) idx fresh)
+                  (into clojure.lang.PersistentQueue/EMPTY fresh)
+                  visited
+                  #{})))))))
 
 
 (defrecord GenericConstraintHelpers
-  [storage]
+  [storage resolve-graph]
 
   sp/ConstraintHelpers
 
   (collect-dependency-chain
     [_this owner-fn-id]
-    (dependency-closure storage owner-fn-id)))
+    (dependency-closure storage owner-fn-id resolve-graph)))
 
 
 (defn validate-no-dependency-cycle!
   "Validates that referencing ref-fn does not create dependency cycle.
    Uses StorageCRUD to traverse dependency chain — works with any backend."
-  [storage owner-fn-id ref-fn-id]
-  (sp/validate-no-dependency-cycle-impl
-    (->GenericConstraintHelpers storage) owner-fn-id ref-fn-id))
+  ([storage owner-fn-id ref-fn-id]
+   (validate-no-dependency-cycle! storage owner-fn-id ref-fn-id #(sp/resolve-execution-graph storage %)))
+  ([storage owner-fn-id ref-fn-id resolve-graph]
+   (sp/validate-no-dependency-cycle-impl
+     (->GenericConstraintHelpers storage resolve-graph) owner-fn-id ref-fn-id)))

@@ -52,6 +52,7 @@
     [graphden.versioning.storage.merge :as mrg]
     [graphden.versioning.storage.purge :as purge]
     [graphden.versioning.storage.resolution :as res]
+    [graphden.versioning.storage.small-graph :as small]
     [graphden.versioning.storage.source-projection :as source-projection]
     [graphden.versioning.storage.stamp :as stamp]
     [graphden.versioning.storage.tombstones :as tombstones]
@@ -1087,7 +1088,11 @@
 
   (validate-no-dependency-cycle!
     [this owner-fn-id value-fn-id]
-    (gc/validate-no-dependency-cycle! this owner-fn-id value-fn-id))
+    (gc/validate-no-dependency-cycle!
+      this owner-fn-id value-fn-id
+      (fn [id]
+        (or (small/resolve-hinted base-storage branch-id id #{id})
+            (sp/resolve-execution-graph this id)))))
 
 
   sp/ExecutionGraph

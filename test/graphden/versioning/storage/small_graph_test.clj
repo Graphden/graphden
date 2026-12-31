@@ -9,6 +9,7 @@
     [graphden.storage.postgres.util :as pg]
     [graphden.storage.protocol.core :as sp]
     [graphden.versioning.storage.core :as vs]
+    [graphden.versioning.storage.resolution :as resolution]
     [graphden.versioning.storage.small-graph :as small]
     [next.jdbc :as jdbc]))
 
@@ -161,6 +162,26 @@
         (is (= [true] (mapv :value-present inputs)))
         (is (= [nil] (mapv :value inputs))))
       (finally (sp/close storage)))))
+
+
+(deftest cycle-checks-walk-small-closures-and-fall-back-without-changing-the-verdict
+  (let [storage (setup/create-versioned-test-storage)
+        a (:id (sp/create-entity storage :fn {:name "ancestor"}))
+        b (:id (sp/create-entity storage :fn {:name "middle" :parent-ids [a]}))
+        c (:id (sp/create-entity storage :fn {:name "leaf" :parent-ids [b]}))
+        reads (atom 0)
+        read-all resolution/resolve-execution-graph-batch
+        check! (fn []
+                 (sp/validate-no-dependency-cycle! storage c a)
+                 (is (thrown? clojure.lang.ExceptionInfo (sp/validate-no-dependency-cycle! storage a c))))]
+    (with-redefs [resolution/resolve-execution-graph-batch (fn [base id branch]
+                                                             (swap! reads inc)
+                                                             (read-all base id branch))]
+      (check!)
+      (is (zero? @reads))
+      (with-redefs [small/resolve-hinted (constantly nil)]
+        (check!)
+        (is (= 2 @reads))))))
 
 
 (deftest editing-function-flags-retains-only-the-current-input

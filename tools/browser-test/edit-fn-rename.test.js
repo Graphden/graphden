@@ -71,28 +71,20 @@ const NEW = 'test-fn-rename-new';
       i.dispatchEvent(new Event('input', {bubbles: true}));
     }, NEW);
 
-    await page.evaluate(() => {
-      const save = Array.from(document.querySelectorAll(
-        '.arg-value-edit-buttons .arg-value-edit-btn'))
-        .find(b => b.textContent.trim() === 'Save');
-      save.click();
-    });
-    // Poll storage until rename propagates (cold-start can be slow).
-    const renamePropagated = await waitFor(async () => {
-      const e = await getEntities(page, fn.id);
-      return e.fns.find(f => f.id === fn.id)?.name === NEW;
-    }, 8000);
-    assert(renamePropagated, 'rename did not propagate to storage in 8s');
-
-    // Assert: storage now has the new name, original gone.
-    // full-dump: line below asserts the ORIG name is absent graph-wide,
-    // which a subtree scope (which would only ever contain the renamed
-    // fn) cannot honestly verify.
-    const after = await getEntities(page);
+    const [saved] = await Promise.all([
+      page.waitForResponse(response => response.request().method() === 'PUT'
+        && new URL(response.url()).pathname === '/api/entities/fn/' + fn.id),
+      page.locator('.arg-value-edit-popover').getByRole('button', {name: 'Save', exact: true}).click(),
+    ]);
+    assert(saved.ok(), 'rename committed, HTTP ' + saved.status());
+    // Read the two names only after the actual write has finished.
+    const [after, previous] = await Promise.all([NEW, ORIG].map(name =>
+      api(page, 'GET', '/api/graph/entities?scope=search&q=' + encodeURIComponent(name))));
+    assert(!previous['truncated?'] && !after['truncated?'], 'both name searches are complete');
     const renamed = after.fns.find(f => f.id === fn.id);
     assert(renamed && renamed.name === NEW,
            'fn entity renamed in storage: ' + JSON.stringify(renamed));
-    assert(!after.fns.find(f => f.name === ORIG),
+    assert(!previous.fns.find(f => f.name === ORIG),
            'original name no longer present');
   } finally {
     await deleteFnByName(page, ORIG).catch(() => {});

@@ -28,7 +28,6 @@ const {assert, newContext} = require('./edit-test-helpers');
             && !graph.animating,
       null,
       {timeout: 20000, polling: 100});
-    await page.evaluate(() => initGraph && initGraph());
     // The sidebar loads lazily now (scope=tree + per-namespace + subtree),
     // so `graphData.fns` is the ACCUMULATING cache — the selected fn's
     // subtree, not the whole graph. Wait for the picker to be callable with
@@ -37,7 +36,7 @@ const {assert, newContext} = require('./edit-test-helpers');
       () => typeof openFnPicker === 'function'
             && typeof graphData !== 'undefined'
             && graphData?.fns?.length > 0
-            && Array.isArray(graphData?.bindings),
+            && gdGraphEditsReady(),
       null,
       {timeout: 15000});
 

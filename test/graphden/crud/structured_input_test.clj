@@ -55,6 +55,28 @@
       (is (empty? (project (assoc-in ctx [:bindings binding-id :resolver-fn-id] (random-uuid)) graph))))))
 
 
+(deftest deferred-nullable-binding-visibility
+  (let [owner (random-uuid) slot (random-uuid) id (random-uuid)
+        address [[owner []] [slot]]
+        domain [:union :null 'a]
+        contract {:type {:item domain} :fields [{:id slot :name :item :type domain}]}
+        scope {:configured-contract contract :declared-contract contract
+               :bindings {address {:origin-fn-id owner :binding-id id :expected-type domain}}
+               :proofs {address {:status :deferred :reason :runtime-type-obligation}}}
+        project (fn [value extra]
+                  (let [row {:id id :fn-id owner :target-path [slot] :scope-path []
+                             :expression-kind "value" :value-present true :value value}
+                        ctx (context/build-context {:bindings {id row}})
+                        obligation {:id [address :value-type :field-read] :expected-type domain
+                                    :additional-types extra}
+                        graph {:fn-id owner :compiled-input? true
+                               :scopes {[] (assoc scope :obligations [obligation])}}]
+                    (context/call-with-types ctx #(structured/visible-occupied-fields ctx graph))))]
+    (is (= [{:path [:item] :type domain :binding-id id}] (project nil [])))
+    (is (empty? (project nil [:text])))
+    (is (empty? (project "unknown" [])))))
+
+
 (deftest named-bind-cannot-author-a-field-default
   (let [target {:fn-id (random-uuid) :path ["profile" "label"]}]
     (doseq [proposal [(assoc target :default "Ada") (assoc target :value nil :default "Ada")]]

@@ -214,7 +214,11 @@
         (when-not (some concealed-type? domains)
           (try
             (doseq [type domains]
-              (validator/validate! type (:value row)))
+              ;; An explicit null arm proves nil even when a sibling is
+              ;; still polymorphic. Every other obligation must also hold.
+              (when-not (and (nil? (:value row)) (types/union-type? type)
+                             (some #{:null} (types/union-members type)))
+                (validator/validate! type (:value row))))
             true
             (catch clojure.lang.ExceptionInfo error
               (case (:type (ex-data error))

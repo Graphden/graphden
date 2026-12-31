@@ -224,6 +224,7 @@ function renderMiRow(line, levelInfo, idx, ctx) {
     cellBody.className = 'gd-canvas-body-host';
     span.appendChild(cellBody);
     window.gdCanvasInheritanceGraph.mount(ctx.overlay, cellBody, 'label', {label: displayLabel(f.name) || ''});
+    if (typeof gdDiffMarkInputs === 'function') gdDiffMarkInputs(span, ctx.nodeId, f.fnId);
     if (levelInfo.depth > 0 && typeof gdDiffAncestorBadgeEl === 'function') {
       const badge = gdDiffAncestorBadgeEl(f.fnId);
       if (badge) span.appendChild(badge);
@@ -439,6 +440,7 @@ function renderSingleFnRow(line, levelInfo, ctx) {
     name: typeof lineFn.name === 'string' ? displayLabel(lineFn.name) : null,
     secret: !!(lineFnEntity && typeof isSecretFn === 'function' && isSecretFn(lineFnEntity)),
   });
+  if (typeof gdDiffMarkInputs === 'function') gdDiffMarkInputs(line, ctx.nodeId, lineFn.fnId);
   if (levelInfo.depth > 0 && typeof gdDiffAncestorBadgeEl === 'function') {
     const badge = gdDiffAncestorBadgeEl(lineFn.fnId);
     if (badge) line.appendChild(badge);

@@ -81,16 +81,13 @@ async function cleanup(page) {
     // wait for the reload to complete by polling location.search.
     // ===================================================================
     await page.fill('#branch-create-input', TEST_BRANCH);
-    await page.click('#branch-create-btn');
-
-    // Wait for reload to finish — chip should show the new branch.
-    await page.waitForFunction(
-      (target) => {
-        const span = document.getElementById('branch-chip-name');
-        return span && span.textContent.trim() === target;
-      },
-      TEST_BRANCH,
-      {timeout: 15000});
+    await Promise.all([
+      page.waitForURL(url => url.searchParams.get('branch') === TEST_BRANCH,
+        {waitUntil: 'domcontentloaded', timeout: 60000}),
+      page.click('#branch-create-btn'),
+    ]);
+    assert((await page.textContent('#branch-chip-name')).trim() === TEST_BRANCH,
+      'the new document identifies the created branch');
 
     const urlSearch = await page.evaluate(() => location.search);
     assert(urlSearch.includes('branch=' + encodeURIComponent(TEST_BRANCH)),
@@ -123,14 +120,13 @@ async function cleanup(page) {
     // Phase C: switch back to :main via switchToBranch (skips
     // confirmable Δ / ⇢ paths — those have their own tests).
     // ===================================================================
-    await page.evaluate(() => window.switchToBranch?.('main'));
-    await page.waitForFunction(
-      () => {
-        const span = document.getElementById('branch-chip-name');
-        return span && span.textContent.trim() === 'main';
-      },
-      null,
-      {timeout: 15000});
+    await Promise.all([
+      page.waitForURL(url => !url.searchParams.has('branch'),
+        {waitUntil: 'domcontentloaded', timeout: 60000}),
+      page.evaluate(() => window.switchToBranch('main')),
+    ]);
+    assert((await page.textContent('#branch-chip-name')).trim() === 'main',
+      'the new document identifies the default branch');
 
     // Re-open popover; verify the feat row now exposes Δ + ⇢ + ×.
     opened = await openBranchPopover(page);

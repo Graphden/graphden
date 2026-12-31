@@ -245,19 +245,20 @@ function _gdGhostPlace(g) {
   g.el.hidden = false;
   g.link.hidden = false;
   const h = g.el.offsetHeight || 40;
-  const x = box.x;
+  const x = box.x + (g.offset || 0);
   const y = box.y - GD_GHOST_GAP_Y - h;
   g.el.style.left = x + 'px';
   g.el.style.top = y + 'px';
   // dashed riser from the anchor's top edge up to the cluster's bottom
   const x0 = box.x + Math.min(box.w, GD_GHOST_CARD_W) / 2;
+  const x1 = x0 + (g.offset || 0);
   g.link.style.left = '0px';
   g.link.style.top = '0px';
   g.link.firstChild.setAttribute('d',
-    'M' + x0 + ',' + box.y + ' L' + x0 + ',' + (y + h));
+    'M' + x0 + ',' + box.y + ' L' + x1 + ',' + (y + h));
   const label = g.link.querySelector('.gd-ghost-replacement-label');
   if (label) {
-    label.setAttribute('x', x0 + 5);
+    label.setAttribute('x', (x0 + x1) / 2 + 5);
     label.setAttribute('y', box.y - GD_GHOST_GAP_Y / 2);
   }
 }
@@ -282,10 +283,26 @@ function gdDiffGhostsReset() {
   _gdGhostEpoch += 1;
 }
 
+// A structured literal need not have its own layout node. Keep the
+// occurrence on the visible owner row, including expanded ancestors.
+// Read both display values exclusively from the authorized diff.
+function gdDiffMarkInputs(row, anchorId, fnId) {
+  if (!anchorId || typeof gdDiffModeActive !== 'function' || !gdDiffModeActive()) return;
+  for (const [slot, detail] of Object.entries(gdDiffSlotDetails(fnId) || {})) {
+    const change = gdDiffLiteralChange(detail);
+    if (!change) continue;
+    const mark = document.createElement('span');
+    mark.className = 'fn-diff-was gd-diff-input-literal arg-overlay-diff-focus';
+    mark.textContent = (detail.label || change.field) + ': ' + gdDiffShort(change.target);
+    Object.assign(mark.dataset, {anchorId, fnId, slot});
+    row.appendChild(mark);
+  }
+}
+
 // Which (anchor node, there-ref, slot) triples the current graph asks
 // for: value / placeholder arg nodes carry the owning fn + slot; a ref
 // bound HERE is an edge to a card, anchored on that card.
-function _gdGhostWants() {
+function _gdGhostWants(container) {
   if (typeof gdDiffModeActive !== 'function' || !gdDiffModeActive()) return [];
   if (typeof gdDiffArgDetails !== 'function' || typeof argRowFromNode !== 'function') return [];
   const wants = [];
@@ -314,18 +331,28 @@ function _gdGhostWants() {
     if (!name || !t || t.data('type') !== 'fn' || t.data('isPlaceholder')) continue;
     consider(argRowFromNode(e.data()), t.id());
   }
+  for (const mark of container?.querySelectorAll('.gd-diff-input-literal') || []) {
+    const {fnId, slot, anchorId} = mark.dataset;
+    const detail = gdDiffSlotDetails(fnId)?.[slot];
+    if (gdDiffLiteralChange(detail)) {
+      consider({'fn-id': fnId, 'slot-id': slot, name: detail.label}, anchorId);
+    }
+  }
   return wants;
 }
 
 function gdDiffGhostsRender(container) {
   gdDiffGhostsClear();
   const epoch = ++_gdGhostEpoch;
-  const wants = _gdGhostWants();
+  const wants = _gdGhostWants(container);
   if (!wants.length) return;
   const branch = gdDiffModeBranch();
   const host = container || (typeof getGraphLayer === 'function' ? getGraphLayer() : null);
   if (!host) return;
+  const offsets = new Map();
   for (const w of wants) {
+    const offset = offsets.get(w.anchorId) || 0;
+    offsets.set(w.anchorId, offset + GD_GHOST_CARD_W + 16);
     const subtree = w.literal ? Promise.resolve(null) : gdDiffGhostSubtree(branch, w.ref);
     subtree.then((lk) => {
       if (epoch !== _gdGhostEpoch || (!w.literal && !lk)) return;
@@ -340,7 +367,7 @@ function gdDiffGhostsRender(container) {
       }
       host.appendChild(link);
       host.appendChild(el);
-      const g = { el, link, anchorId: w.anchorId, rootId: w.ref };
+      const g = { el, link, offset, anchorId: w.anchorId, rootId: w.ref };
       _gdGhosts.push(g);
       _gdGhostPlace(g);
     });

@@ -209,6 +209,7 @@ function gdDiffSlotDetails(fnId) {
       d.sourceLiteral = e['source-literal'] === true;
       d.entityId = e['entity-id'];
       d.bindingId = e['binding-id'] || e['entity-id'];
+      d.label = e['slot-name'];
       d.change = e.change;
       d.sourceRef = e['source-ref'] || null;
       d.targetRef = e['target-ref'] || null;

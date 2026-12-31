@@ -26,6 +26,29 @@ const VIEW_C = 'e2e-full-view-' + RUN_ID;
 const VIEW_D = VIEW_C + '-computed';
 const PROBE_FN = 'e2e-uses-const-probe-' + RUN_ID;
 
+// A view can outlive the inline execution window. Follow the same run
+// until it settles, without submitting the query again.
+async function runView(page, id) {
+  let run = await api(page, 'POST', '/api/execute', {'fn-id': id, args: {}, 'persist?': false});
+  const status = () => String(run.status || '').replace(/^:/, '');
+  if (status() === 'pending') {
+    const executionId = run['execution-id'];
+    assert(executionId, 'pending view run has an execution id');
+    const endpoint = await page.evaluate(key => API.api_execute_id(key), executionId);
+    const deadline = Date.now() + 60000;
+    let delay = 250;
+    while (status() === 'pending' && Date.now() < deadline) {
+      await page.waitForTimeout(delay);
+      run = await api(page, 'GET', endpoint);
+      assert(run.id === executionId, 'received the requested view execution');
+      delay = Math.min(delay * 2, 2000);
+    }
+  }
+  assert(status() === 'succeeded', 'view execution finished successfully (status ' + run.status + ')');
+  assert(!run['result-truncated?'], 'view execution preserved the member list');
+  return run;
+}
+
 (async () => {
   const {browser, page} = await newContext(chromium);
   let failed = false;
@@ -107,9 +130,9 @@ const PROBE_FN = 'e2e-uses-const-probe-' + RUN_ID;
       'the same members come back (' + applied.members.length + ')');
 
     // 5. ▶ Run of the view fn answers the member list
-    const run = await api(page, 'POST', '/api/execute', {'fn-id': a.id, args: {}, 'persist?': false});
+    const run = await runView(page, a.id);
     const ran = (run.result?.fns || []).map((f) => f.id).sort();
-    assert(run.status === 'succeeded' && JSON.stringify(ran) === JSON.stringify(before),
+    assert(JSON.stringify(ran) === JSON.stringify(before),
       '▶ Run of the view fn = the same member list (' + run.status + ', ' + ran.length + ')');
 
     // 6. a second view that `also`s the first + a name axis, bound by hand
@@ -171,7 +194,7 @@ const PROBE_FN = 'e2e-uses-const-probe-' + RUN_ID;
       'the composed view applies as a name chip + a "view" chip: ' + composed.chips.join('|'));
     assert(JSON.stringify(composed.members) === JSON.stringify(expectedIds),
       'its members are the intersection (' + composed.members.length + ')');
-    const runB = await api(page, 'POST', '/api/execute', {'fn-id': bId, args: {}, 'persist?': false});
+    const runB = await runView(page, bId);
     const ranB = (runB.result?.fns || []).map((f) => f.id).sort();
     assert(JSON.stringify(ranB) === JSON.stringify(expectedIds),
       '▶ Run of the composed view fn agrees (' + runB.status + ', ' + ranB.length + ')');
@@ -212,8 +235,8 @@ const PROBE_FN = 'e2e-uses-const-probe-' + RUN_ID;
       && c.filters.namespaces.join() === 'app' && c.filters.exclude.join() === 'app.tests'
       && c.filters.unused === true && c.filters.name === 'edited-fixture-members', 'frontend edit retains every other predicate');
     const actualMembers = await api(page, 'POST', '/api/views/members', {...c.filters, views: c.filters.also});
-    const actualRun = await api(page, 'POST', '/api/execute', {'fn-id': cId, args: {}, 'persist?': false});
-    assert(actualRun.status === 'succeeded' && JSON.stringify((actualRun.result?.fns || []).map(row => row.id).sort())
+    const actualRun = await runView(page, cId);
+    assert(JSON.stringify((actualRun.result?.fns || []).map(row => row.id).sort())
       === JSON.stringify((actualMembers.fns || []).map(row => row.id).sort()), 'saved all-axis query runs with the same membership');
     await page.screenshot({path: '/tmp/graphden-view-full-filters.png'});
     // A genuine computed clause is not a lossy projection into editable chips.

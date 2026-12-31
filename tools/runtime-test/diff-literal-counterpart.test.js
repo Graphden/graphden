@@ -68,5 +68,15 @@ assert.equal(ctx.gdDiffLiteralChange({change: 'modified', entityId: 'binding', s
   await new Promise(resolve => setTimeout(resolve, 0));
   assert.equal(document.body.querySelectorAll('.gd-ghost-literal').length, 0,
     'old async counterpart never reappears after its occurrence is removed');
+
+  const row = document.createElement('div');
+  ctx.gdDiffMarkInputs(row, 'owner-card', 'owner');
+  ctx.gv = {nodes: () => [], edges: () => []};
+  const changes = ctx._gdGhostWants(row);
+  assert.equal(changes.length, 4, 'changed structured fields remain visible without standalone value nodes');
+  assert.ok(changes.every(change => change.anchorId === 'owner-card'));
+  assert.equal(changes[0].entityId, 'one-binding');
+  assert.equal(changes[0].text, '∅');
+  assert.equal(row.querySelector('.arg-overlay-diff-focus').textContent, 'value: old');
   console.log('diff literal counterparts: PASS');
 })().catch(error => {console.error(error); process.exitCode = 1;});

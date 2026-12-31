@@ -56,8 +56,10 @@ function readPicker(page) {
   const {browser, page} = await newContext(chromium, {boot: false});
   console.log('fn-picker-tiers — Explorer-shaped list: tiers as chips, folds, exact match, narrowing');
   try {
-    const map = (await getEntities(page, 'core.hof/map')).fns.find((f) => f.name === 'map');
-    assert(map, ':map resolved');
+    const found = await api(page, 'GET', '/api/graph/entities?scope=search&q=' + encodeURIComponent('core.hof/map'));
+    const matches = found.fns.filter(f => f.name === 'map');
+    assert(matches.length === 1, 'unique core.hof/map resolved');
+    const [map] = matches;
     await api(page, 'POST', '/api/entities/fn', 'name=' + OPEN + '&parent-ids=' + map.id);
     await api(page, 'POST', '/api/entities/fn', 'name=' + TEXT + '&parent-ids=' + map.id);
     const textFn = (await getEntities(page, TEXT)).fns.find((f) => f.name === TEXT);

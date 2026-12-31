@@ -452,7 +452,8 @@
 
 (deftest inline-secret-editor-actions-test
   (let [parent (first (filter :return-type-fn-id (sp/query-entities (storage) :fn {:name "sql-exec"})))
-        owner (:id (setup/create-composed-fn! (storage) (uniq "query") (:id parent)))
+        owner (:id (request-scope *ctx* {:headers {"authorization" (str "Bearer " token)}}
+                                  #(authoring/create! *ctx* (storage) {:name (uniq "query") :parent-ids [(:id parent)]})))
         view (fn []
                (request-scope *ctx* {:headers {"authorization" (str "Bearer " token)}}
                               #(structured/read-input (storage) owner true *ctx*)))

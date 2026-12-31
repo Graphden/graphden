@@ -63,3 +63,14 @@
           (is (not (#'authoring/extendable? ctx configured child {:runnable nil})))
           (is (not (#'authoring/extendable? ctx configured child nil)))))
       (is (not (allowed? (update-in graph [:members input] empty)))))))
+
+
+(deftest editor-fields-do-not-broaden-run-or-substitute-a-different-type
+  (doseq [t [[:secret :text] [:list :jsonb]]]
+    (let [template (fn [declared]
+                     (#'run/check-template!
+                      {:args {:field declared} :return :int :effects #{:network} :execution #{:jvm-server}}
+                      {:type {:field t} :fields [{:name :field :type t}]}))]
+      (is (template t))
+      (is (thrown? clojure.lang.ExceptionInfo (template :text)))
+      (is (thrown? clojure.lang.ExceptionInfo (#'run/check-input-contract! t))))))

@@ -482,12 +482,14 @@
 
 
 (defn- template-fields
-  "Pure declarations can leave generic values for a later binding. The
-   binding compiler and Run still validate the concrete graph separately."
+  "The editor fills secret text through Vault and JSON lists through the
+   list editor. Only omit exact declared types here. Run and binding
+   validation independently check the resulting graph."
   [{:keys [args effects]} fields]
   (let [generic? (and (= #{} effects) (= args (into {} (map (juxt :name :type)) fields)))]
-    (filterv (fn [{:keys [type]}]
+    (filterv (fn [{:keys [name type]}]
                (not (or (= :fn-ref type)
+                        (and (= type (get args name)) (#{[:secret :text] [:list :jsonb]} type))
                         (and generic?
                              (or (types/type-var? type)
                                  (= :any type)

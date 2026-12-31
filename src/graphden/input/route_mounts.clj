@@ -171,20 +171,19 @@
           groups)))))
 
 
-(defn prepare
-  "Prepare every mount's checked factory before route values are available.
-   prepare-factory receives the full occurrence from the same authorized
-   branch snapshot. The result can build the ordered values for a router."
-  [storage root groups authorize! constructors prepare-factory]
+(defn- collect-mounts
+  "Collect the authorized sources in one snapshot. Compile all occurrences
+   before executing any factory, after the caller releases the snapshot."
+  [storage root groups authorize! constructors collect-factory]
   (let [groups (or groups (discover-groups storage root authorize! constructors))
         tree (topology (view/collect-route-topology storage groups authorize!) root groups constructors)
         leaves (filter :target (tree-seq :group :children tree))
         _ (view/prefetch-mounts! storage (map :target leaves) authorize!)
-        factories (into {} (map (fn [{:keys [owner path] :as occurrence}]
-                                  (let [factory (prepare-factory occurrence)]
-                                    (when-not (fn? factory) (reject! owner))
-                                    [path factory]))) leaves)]
-    (fn [] (route-values tree (fn [{:keys [path]}] ((factories path)))))))
+        builders (mapv (fn [{:keys [path] :as occurrence}]
+                         [path (collect-factory occurrence)]) leaves)]
+    (fn []
+      (let [factories (into {} (map (fn [[path build]] [path (build)])) builders)]
+        (route-values tree (fn [{:keys [path]}] ((factories path))))))))
 
 
 (defn- handler-field?
@@ -337,28 +336,33 @@
         program))))
 
 
+(defn- collect-factory
+  [ctx storage authorize! {:keys [target] :as occurrence} bind-inputs backend application?]
+  (let [frozen (view/collect storage target authorize!)]
+    (if-let [proof (when application? (ambient/receipt (get-in frozen [:fns target])))]
+      ;; An ambient handler requires a second authorized source in this snapshot.
+      (constantly (ambient-factory ctx storage authorize! occurrence bind-inputs frozen proof))
+      (let [cache (when application? (::stock-source/factories (meta authorize!)))]
+        (fn []
+          (let [{:keys [invoke input handlers]} (factory-program (:base-fns ctx) frozen target cache application?)
+                inputs (bind-inputs occurrence input)
+                context (assoc (runtime/defer-handler-call-cache ctx) ::runtime/named-root [target invoke])
+                factory #(runtime/execute context target inputs)]
+            (if handlers
+              #(attach-method-envelope target handlers backend (factory))
+              factory)))))))
+
+
 (defn- prepare-factory
-  ([ctx storage authorize! occurrence bind-inputs backend]
-   (prepare-factory ctx storage authorize! occurrence bind-inputs backend (some? backend)))
-  ([ctx storage authorize! {:keys [target] :as occurrence} bind-inputs backend application?]
-   (let [frozen (view/collect storage target authorize!)]
-     (if-let [proof (when application? (ambient/receipt (get-in frozen [:fns target])))]
-       (ambient-factory ctx storage authorize! occurrence bind-inputs frozen proof)
-       (let [cache (when application? (::stock-source/factories (meta authorize!)))
-             {:keys [invoke input handlers]} (factory-program (:base-fns ctx) frozen target cache application?)
-             inputs (bind-inputs occurrence input)
-             context (assoc (runtime/defer-handler-call-cache ctx) ::runtime/named-root [target invoke])
-             factory #(runtime/execute context target inputs)]
-         (if handlers
-           #(attach-method-envelope target handlers backend (factory))
-           factory))))))
+  [ctx storage authorize! occurrence bind-inputs backend application?]
+  ((collect-factory ctx storage authorize! occurrence bind-inputs backend application?)))
 
 
 (defn prepare-stored-factory
   "Check one mounted factory in its authorized branch snapshot. The binding
    function supplies the named inputs captured at this exact occurrence."
   [ctx storage authorize! occurrence bind-inputs]
-  (prepare-factory ctx storage authorize! occurrence bind-inputs nil))
+  (prepare-factory ctx storage authorize! occurrence bind-inputs nil false))
 
 
 (defn prepare-route-method
@@ -404,8 +408,8 @@
     (let [execution (context/build-context (dissoc frozen :snapshot-id :detached-binding))
           {:keys [analysis invoke]} (compile/compile-boot-stored (:base-fns ctx) execution router)
           route (whole-field analysis router (:scope-path binding) (:target-path binding))
-          values (prepare storage mount-root groups authorize! (list-constructors (:base-fns ctx))
-                          #(prepare-factory ctx storage authorize! % bind-inputs backend application?))
+          values (collect-mounts storage mount-root groups authorize! (list-constructors (:base-fns ctx))
+                                 #(collect-factory ctx storage authorize! % bind-inputs backend application?))
           compiled (assoc (runtime/defer-handler-call-cache ctx) ::runtime/named-root [router invoke])]
       #(runtime/with-fresh-call-cache
          (fn [] (runtime/execute compiled router (route-inputs route values)))))))

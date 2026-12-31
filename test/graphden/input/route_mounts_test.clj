@@ -331,6 +331,28 @@
     (is (= [first-route second-route] (mounts/route-values tree :target)))))
 
 
+(deftest factory-compilation-uses-the-authorized-snapshot-after-release
+  (let [events (atom [])
+        target (random-uuid)
+        source {:fns {target {:id target}}}]
+    (with-redefs [view/collect (fn [_ id authorize!]
+                                 (authorize! id)
+                                 source)
+                  compiled/compile-boot-stored (fn [_ frozen id]
+                                                 (is (= source frozen))
+                                                 (swap! events conj [:compile id])
+                                                 {:analysis {:public-input {}} :invoke identity})
+                  runtime/defer-handler-call-cache identity
+                  runtime/execute (fn [_ id _] (swap! events conj [:execute id]))]
+      (let [build (#'mounts/collect-factory {} :snapshot #(swap! events conj [:read %])
+                                            {:target target} (constantly {}) nil true)]
+        (is (= [[:read target]] @events))
+        (swap! events conj :release)
+        (let [factory (build)]
+          (is (= [[:read target] :release [:compile target]] @events))
+          (is (= [[:read target] :release [:compile target] [:execute target]] (factory))))))))
+
+
 (deftest branch-router-groups-reads-inside-its-own-snapshot
   (let [store (Object.)
         policy (constantly nil)

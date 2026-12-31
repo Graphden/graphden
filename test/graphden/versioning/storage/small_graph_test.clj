@@ -163,6 +163,22 @@
       (finally (sp/close storage)))))
 
 
+(deftest editing-function-flags-retains-only-the-current-input
+  (let [storage (setup/create-versioned-test-storage)
+        input (:id (sp/create-entity storage :fn {:name "flag-contract"}))
+        owner (:id (sp/create-entity storage :fn {:name "flag-owner"}))
+        read-owner #(sp/read-entity storage :fn owner)]
+    (binding [access/*package-input-types* {owner input}]
+      (sp/update-entity storage :fn owner {:input-type-fn-id input}))
+    (doseq [patch [{:lambda-params ["item"]} {:branch-local? true} {:branch-local? false} {:lambda-params []}]]
+      (sp/update-entity storage :fn owner patch)
+      (is (= input (:input-type-fn-id (read-owner))))
+      (is (= patch (select-keys (read-owner) (keys patch)))))
+    (is (thrown? clojure.lang.ExceptionInfo
+          (sp/update-entity storage :fn owner {:lambda-params [] :input-type-fn-id owner})))
+    (is (= input (:input-type-fn-id (read-owner))))))
+
+
 (deftest batched-function-tombstones-preserve-input-and-branch-boundaries
   (let [storage (setup/create-versioned-test-storage)
         base (vs/unwrap storage)

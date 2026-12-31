@@ -405,7 +405,7 @@
           (if (and (= :fn entity-name) (:input-type-fn-id current)
                    ;; A field restore submits the full historic field set.
                    ;; The input must come solely from the locked current row.
-                   (every? #{:name :description :constraint :expects-effects
+                   (every? #{:name :description :constraint :expects-effects :lambda-params :branch-local?
                              :base-fn-id :element-fn-id :return-type-fn-id :anonymous-hash}
                            (keys data)))
             (write-retaining-input! st entity-name current

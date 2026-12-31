@@ -367,7 +367,7 @@
   (let [table (->> (io/resource "packages/app/editor/fns.edn")
                    slurp edn/read-string :fns
                    (some #(when (= :_effect-descriptions (:name %)) %)))
-        keys* (set (map keyword (keys (get-in table [:bind :value 1]))))]
+        keys* (set (keys (get-in table [:bind :value 1])))]
     (is (= types/known-effect-categories keys*)
         "one row per canonical effect category, no extras")))
 

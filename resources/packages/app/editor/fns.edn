@@ -970,10 +970,10 @@
   ;; =============================================================================
 
   {:name :_effect-descriptions
-   :description "Lookup table: effect tag (string) → plain-English description shown in the popover. Adding a new tracked effect means adding a row here, no JS edit needed."
+   :description "Lookup table: effect tag (keyword) → plain-English description shown in the popover. Adding a new tracked effect means adding a row here, no JS edit needed."
    :parent :const
    :input {:value {:type :any, :description "Value to return as-is.", :required true}}
-   :bind {:value [:value {"random" "Generates random or otherwise non-deterministic values.", "process" "Spawns supervised background work (thread / loop / listener) that lives past the call and needs explicit stopping. Required for a fn to become a :service.", "raw-sql" "Runs arbitrary SQL against the PLATFORM database, bypassing the org-scoped, access-checked storage layer (raw `:pg-query` / `:pg-execute` / `:pg-tx`). Always blocked for cloud / tenant graphs — it would cross tenants; use the org-scoped `:query-entities` family instead. (Connecting to your OWN external database via `:sql-query` / `:sql-exec` is the `network` effect, not this.)", "io" "Reads or writes files / classpath resources.", "network" "Makes outbound HTTP / network calls, including connecting to your OWN external database (:sql-query / :sql-exec). Guarded by the SSRF egress broker (no internal / platform targets) and a per-tier rate + response-size cap. Granted on the free / network / dedicated tiers.", "time" "Uses wall-clock time — call returns a different value over time.", "env" "Reads environment variables.", "state" "Mutates in-memory shared state (:cell atoms via :swap / :reset). Process-local — lost on restart, not shared across pods.", "db" "Reads or writes storage (database / persistent state).", "cross-org" "Runs a function under ANOTHER organization's data scope — the cloud domain-router's primitive for serving each app request as its owning org. Platform-only: always blocked for tenant graphs (it would cross tenants), and it cannot be granted on any plan. You never declare or use this; it exists so the trusted router can dispatch across orgs safely."}]}}
+   :bind {:value [:value {:random "Generates random or otherwise non-deterministic values.", :process "Spawns supervised background work (thread / loop / listener) that lives past the call and needs explicit stopping. Required for a fn to become a :service.", :raw-sql "Runs arbitrary SQL against the PLATFORM database, bypassing the org-scoped, access-checked storage layer (raw `:pg-query` / `:pg-execute` / `:pg-tx`). Always blocked for cloud / tenant graphs — it would cross tenants; use the org-scoped `:query-entities` family instead. (Connecting to your OWN external database via `:sql-query` / `:sql-exec` is the `network` effect, not this.)", :io "Reads or writes files / classpath resources.", :network "Makes outbound HTTP / network calls, including connecting to your OWN external database (:sql-query / :sql-exec). Guarded by the SSRF egress broker (no internal / platform targets) and a per-tier rate + response-size cap. Granted on the free / network / dedicated tiers.", :time "Uses wall-clock time — call returns a different value over time.", :env "Reads environment variables.", :state "Mutates in-memory shared state (:cell atoms via :swap / :reset). Process-local — lost on restart, not shared across pods.", :db "Reads or writes storage (database / persistent state).", :cross-org "Runs a function under ANOTHER organization's data scope — the cloud domain-router's primitive for serving each app request as its owning org. Platform-only: always blocked for tenant graphs (it would cross tenants), and it cannot be granted on any plan. You never declare or use this; it exists so the trusted router can dispatch across orgs safely."}]}}
 
   {:name :_partial-effect-name
    :description "Read the `effect` query-string parameter from the inbound request. Empty string when absent so downstream lookups fall to the default."
@@ -982,10 +982,6 @@
    :bind {:param-name [:value "effect"]}
    :configure {[:request] {}}}
 
-  ;; `:_effect-descriptions`'s literal map sticks keyword keys after
-  ;; the JSONB round-trip (`{\"db\" ...}` → `{:db ...}`), so the
-  ;; query-string lookup-key has to be coerced from string to
-  ;; keyword before `:get`.
   {:name :_partial-effect-name-kw
    :parent :str-to-keyword
    :input {:string {:type [:union :null :text], :description "String to convert (nil-safe).", :required true}}

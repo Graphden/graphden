@@ -1035,7 +1035,10 @@
   {:name :_partial-rfx-runtime-chip
    :parent :hiccup
    :input {:item {:type :any, :description nil, :required false}, :tag {:type :text, :description "HTML tag name.", :required true}, :attrs {:type :any, :description "Attribute map. Keys may be strings (post JSONB-roundtrip) or keywords. Omit/nil for no attributes.", :required false}, :children {:type [:list :web.html/hiccup-node], :description "Child hiccup nodes — each item may be a literal node or a fn-ref.", :required false}}
-   :bind {:tag [:value "span"], :attrs [:ref :app.editor/_partial-rfx-runtime-chip-attrs], :children [:list-builder {:tail :append-only, :items [[:project [:item]]]}]}}
+   :bind {:tag [:value "span"], :attrs [:ref :app.editor/_partial-rfx-runtime-chip-attrs], :children [:list-builder {:tail :append-only, :items [[:project [:item]]]}]
+          [:attrs :value :test :value :item] [:project [:item]]
+          [:attrs :value :then :coll :item-0 :item] [:project [:item]]
+          [:attrs :value :else :item] [:project [:item]]}}
 
   {:name :_partial-rfx-runtime-chips
    :parent :map

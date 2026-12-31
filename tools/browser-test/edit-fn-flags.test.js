@@ -13,7 +13,7 @@
 // Exit code 0 = PASS, 1 = FAIL.
 
 const {chromium} = require('playwright');
-const {assert, newContext, api, getEntities, deleteFnByName, BASE} =
+const {assert, newContext, api, nodeApi, getEntities, deleteFnByName, BASE} =
   require('./edit-test-helpers');
 
 
@@ -24,22 +24,29 @@ const STICKY_CHILD = 'flags-sticky-child' + RUN_ID;
 const JSON_OK = 'flags-json-ok' + RUN_ID;
 
 
+// Each run owns fresh names. Remove children before parents, using the
+// exact identities from creation even when the editor changes their names.
+const owned = new Map();
 async function cleanup(page) {
-  for (const n of [STICKY_CHILD, SHOUT, JSON_OK]) {
-    try { await deleteFnByName(page, n); } catch (_) {}
+  for (const [name, id] of [...owned].reverse()) {
+    if (id) {
+      const result = await nodeApi('DELETE', '/api/entities/fn/' + id);
+      assert(result.status === 404 || result.ok, 'deleted ' + name);
+    } else {
+      await deleteFnByName(page, name);
+    }
+    owned.delete(name);
   }
 }
 
 
-async function fnNamed(page, name) {
-  return (await getEntities(page, name)).fns.find((f) => f.name === name);
-}
-
-
 async function createFn(page, name, parentId) {
-  await api(page, 'POST', '/api/entities/fn', 'name=' + name + '&parent-ids=' + parentId);
-  const fn = await fnNamed(page, name);
-  assert(fn, name + ' created');
+  const result = await api(page, 'POST', '/api/entities/fn', 'name=' + name + '&parent-ids=' + parentId);
+  assert(!(result.status >= 400) && result.ok !== false, name + ' creation accepted');
+  owned.set(name, null);
+  const fn = (await getEntities(page, name)).fns.find(f => f.name === name);
+  assert(fn?.id, name + ' created');
+  owned.set(name, fn.id);
   return fn;
 }
 
@@ -146,7 +153,6 @@ async function waitStrip(page, name, state) {
   console.log('edit-fn-flags — λ chip, 📍 strip, + Add-MI');
 
   try {
-    await cleanup(page);
     await page.goto(BASE + '/');
     await page.waitForSelector('#auth-lock-btn', {timeout: 10000});
 
@@ -350,7 +356,7 @@ async function waitStrip(page, name, state) {
       const fn = (graphData?.fns || []).find((f) => f.name === n);
       return fn && (fn['parent-ids'] || []).length === 2;
     }, JSON_OK, {timeout: 90000, polling: 250});
-    const mi = await fnNamed(page, JSON_OK);
+    const mi = await rowOf(page, jsonOk);
     assert((mi['parent-ids'] || []).length === 2, 'the fn carries two parents: ' + JSON.stringify(mi['parent-ids']));
     console.log('  MI: + Add-MI from a single-parent card picked an unloaded axis');
 

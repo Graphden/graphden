@@ -161,7 +161,12 @@ async function exercise() {
     const dialog = page.getByRole('dialog', {name: 'Bind profile.name'});
     assert.equal(await checked(findName), true);
     await dialog.getByRole('textbox', {name: 'Value for profile.name'}).fill('Ada');
-    const [applied] = await Promise.all([
+    const [, applied] = await Promise.all([
+      page.waitForResponse(reply => new URL(reply.url()).pathname === '/api/structured-input/preview')
+        .then(async reply => {
+          assert.equal(reply.status(), 200, 'input preview HTTP ' + reply.status());
+          assert.equal((await reply.json()).ok, true);
+        }),
       page.waitForResponse(response => new URL(response.url()).pathname === '/api/structured-input/apply',
         {timeout: 30000}),
       dialog.getByRole('button', {name: 'Bind', exact: true}).click(),

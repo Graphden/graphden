@@ -10,14 +10,16 @@ assert.ok(owner && ownerName && token
   && (label === 'label' || (target && targetName && ['profile', 'profile.name', 'payload.callback'].includes(label))));
 
 async function applyChange(page, dialog, label) {
-  const [preview, response] = await Promise.all([
-    page.waitForResponse(reply => new URL(reply.url()).pathname === '/api/structured-input/preview'),
+  const [, response] = await Promise.all([
+    page.waitForResponse(reply => new URL(reply.url()).pathname === '/api/structured-input/preview')
+      .then(async reply => {
+        assert.equal(reply.status(), 200, 'input preview HTTP ' + reply.status());
+        assert.equal((await reply.json()).ok, true);
+      }),
     page.waitForResponse(reply => new URL(reply.url()).pathname === '/api/structured-input/apply',
       {timeout: 30000}),
     dialog.getByRole('button', {name: label, exact: true}).click(),
   ]);
-  assert.equal(preview.status(), 200);
-  assert.equal((await preview.json()).ok, true);
   const result = await response.json();
   assert.equal(response.status(), 200, JSON.stringify(result));
   assert.equal(result.committed, true);

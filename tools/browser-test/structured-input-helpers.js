@@ -100,16 +100,20 @@ async function submitInputDialog(page, dialog, verb, fnId, action) {
     const body = request.postDataJSON();
     return body['fn-id'] === fnId && body.action === action;
   };
-  const [preview, applied] = await Promise.all([
-    page.waitForResponse(matches('preview')),
+  // A rejected preview never issues apply. Report it immediately while
+  // still registering both listeners before a fast successful submission.
+  const [proposal, applied] = await Promise.all([
+    page.waitForResponse(matches('preview')).then(async response => {
+      assert.equal(response.status(), 200, 'input preview HTTP ' + response.status());
+      const result = await response.json();
+      assert.ok(result.ok && result['expected-state'], 'input preview missing approval');
+      return result;
+    }),
     page.waitForResponse(matches('apply')),
     dialog.getByRole('button', {name: verb, exact: true}).click(),
   ]);
-  assert.equal(preview.status(), 200);
   assert.equal(applied.status(), 200);
-  const proposal = await preview.json();
   const command = applied.request().postDataJSON();
-  assert.ok(proposal.ok && proposal['expected-state']);
   assert.equal(command['expected-state'], proposal['expected-state']);
   if (command['binding-id']) {
     assert.ok(proposal['expected-version']);

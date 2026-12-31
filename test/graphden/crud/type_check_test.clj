@@ -453,3 +453,15 @@
                       (fn [_ id _opts] (swap! seen conj id) nil)]
           (is (= ids (tc/recheck-dependents! ctx nil :seed)))
           (is (= ids @seen)))))))
+
+
+(deftest projected-policies-never-replace-their-writer
+  (let [field {:fn-id (random-uuid) :slot-id (random-uuid)}
+        type-id (random-uuid)
+        policy (assoc field :id (random-uuid) :type-override-fn-id type-id)]
+    (doseq [writer [(assoc field :id (random-uuid) :value-present true :value nil)
+                    (assoc field :id (random-uuid) :ref-fn-id (random-uuid))]]
+      (doseq [rows [[policy writer] [writer policy]]]
+        (is (= [(assoc writer :type-override-fn-id type-id)] (#'tc/checker-bindings rows))))
+      (is (thrown? clojure.lang.ExceptionInfo (#'tc/checker-bindings [writer writer])))
+      (is (thrown? clojure.lang.ExceptionInfo (#'tc/checker-bindings [writer policy policy]))))))

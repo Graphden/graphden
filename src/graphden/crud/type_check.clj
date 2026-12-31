@@ -486,6 +486,25 @@
                     :list-items (mapcat (comp items :id) own)}]))))
 
 
+(defn- checker-bindings
+  "The editor persists field policy and expression separately. Preserve the
+   writer identity and check its value against the policy in either read order."
+  [bindings]
+  (mapv (fn [[_ [first-row second-row & more]]]
+          (if-not second-row
+            first-row
+            (let [[policy writer] (if (:type-override-fn-id first-row)
+                                    [first-row second-row] [second-row first-row])]
+              (when-not (and (empty? more) (= (:fn-id policy) (:fn-id writer))
+                             (uuid? (:type-override-fn-id policy))
+                             (not (:value-present policy)) (nil? (:ref-fn-id policy))
+                             (nil? (:type-override-fn-id writer))
+                             (or (:value-present writer) (:ref-fn-id writer)))
+                (throw (ex-info "Ambiguous projected input" {:type :types/check-failed})))
+              (assoc writer :type-override-fn-id (:type-override-fn-id policy)))))
+        (group-by :slot-id bindings)))
+
+
 (defn- reconstruct-fn-def*
   "Reconstruct against optional snapshot-local namespace metadata."
   [storage fn-id namespace-paths input-source]
@@ -510,7 +529,7 @@
               fn-by-id (annotate-rows ns-paths fn-by-id)
               parent-name (fn [pid] (row->kw (get fn-by-id pid)))
               projected (when input-source (input-source own))
-              own-bindings (:bindings projected)
+              own-bindings (checker-bindings (:bindings projected))
               own-fn-slots (if projected (:fn-slots projected)
                                (reconstruction-read storage :query :fn-slot {:fn-id fn-id}))
               ;; Batch the parent fn-slot fetch: the vector-valued

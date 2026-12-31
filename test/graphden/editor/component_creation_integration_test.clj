@@ -10,6 +10,7 @@
     [graphden.crud.entities.delete-batch :as deletion]
     [graphden.crud.entities.function-batch-budget :as batch-budget]
     [graphden.crud.structured-input-change :as change]
+    [graphden.crud.structured-input-metadata :as metadata]
     [graphden.crud.type-check :as reconstruction]
     [graphden.editor.component-bundle :as bundle]
     [graphden.editor.component-config :as config]
@@ -232,6 +233,35 @@
       (is (:ok result) (pr-str diagnosed))
       (is (= (get-in manifest [:roots :canvas-type-structure-id])
              (get-in result [:roots :canvas-type-structure-id]))))))
+
+
+(deftest copied-value-presentation-exports-after-editing-a-refined-default
+  (let [ctx (:ctx ga/*bootstrap*)
+        storage (:storage ctx)
+        created (apply-preview (preview "canvas-values"))
+        manifest (get-in created [:body :manifest])
+        id (get-in manifest [:roots :configuration-id])
+        owner (some #(when (= "_canvas-values-surface" (:name %)) (parse-uuid (:id %))) (:functions manifest))
+        token (str (random-uuid))]
+    (is (:ok (:body created)))
+    (principal/with-standalone-request
+      (assoc ctx :auth-provider (auth/single-token-provider token))
+      {:headers {"authorization" (str "Bearer " token)}}
+      (fn []
+        (edit-list-item! ctx manifest "_canvas-values-style-label" "keys" "white-space" "padding")
+        (edit-list-item! ctx manifest "_canvas-values-style-label" "vals" "pre" "36px")
+        (let [row (some #(when (= "value-label" (:value %)) %) (sp/query-entities storage :input-binding {:fn-id owner}))
+              command {:fn-id owner :binding-id (:id row) :value "#1234"}
+              approval (change/preview ctx :edit command)
+              policy {:fn-id owner :path ["default"] :previous {}
+                      :policy {:type-override-fn-id (records/fn-id "core.refinements" :color)}}]
+          (is (:committed (change/apply! ctx :edit (merge command (select-keys approval [:expected-state :expected-version])))))
+          (let [approval-policy (metadata/preview ctx :configure policy)]
+            (is (:committed (metadata/apply! ctx :configure (assoc policy :expected-state (:expected-state approval-policy)))))))))
+    (select-component! ctx storage id)
+    (let [{:keys [result] :as diagnosed} (export-diagnosed ctx "canvas-values")]
+      (is (:ok result) (pr-str diagnosed))
+      (is (= (get-in manifest [:roots :canvas-values-id]) (get-in result [:roots :canvas-values-id]))))))
 
 
 (deftest created-manifest-exports-its-passive-and-stateful-views

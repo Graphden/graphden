@@ -128,19 +128,22 @@
 
 (deftest bind-name-then-run-through-the-checked-named-closure-test
   (let [storage (:storage golden/*bootstrap*)
+        ctx (:ctx golden/*bootstrap*)
         lesson (some #(when (= "structured-input" (:slug %)) %)
-                     (:lessons (installed/execute (:ctx golden/*bootstrap*) (golden/fn-id :_tour-lessons) {})))
+                     (:lessons (installed/execute ctx (golden/fn-id :_tour-lessons) {})))
+        catalogue (installed/execute-with-named-args ctx (golden/fn-id :_attach-structured-lesson-templates)
+                                                     {:payload {:lessons [lesson]}})
         {:keys [root] :as fixture} (binding [access/*offline?* true]
                                      (seed-lesson! storage (parse-uuid (:template-id lesson))))
         token (str (random-uuid))
-        ctx (assoc (:ctx golden/*bootstrap*) :auth-provider (auth/single-token-provider token))
+        ctx (assoc ctx :auth-provider (auth/single-token-provider token))
         app (setup/application-router ctx)
         allow? (atom true)
         handler (lesson-handler (assoc ctx :execute-guard
                                        (fn [_ id]
                                          (when-not (and @allow? (= root id))
                                            (throw (ex-info "Outside the fixture" {:type :authz/forbidden})))))
-                                fixture app lesson)
+                                fixture app catalogue)
         registry (:compiled-registry ctx)
         run {:fn-id (str root) :args {:profile {:id "42" :email "ada@example.test"}}}
         command {:fn-id (str root) :action "bind" :path ["profile" "name"] :value "Ada"}]

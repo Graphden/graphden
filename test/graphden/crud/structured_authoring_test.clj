@@ -12,6 +12,7 @@
     [graphden.packages.records.ids :as ids]
     [graphden.storage.protocol.core :as sp]
     [graphden.system.branch-router :as router]
+    [graphden.system.branch-router.epoch :as epoch]
     [graphden.system.init.exec]
     [graphden.system.init.packages]
     [graphden.tenancy.context :as tenancy]
@@ -185,18 +186,37 @@
     (command origin token "apply" (merge proposal (select-keys preview [:expected-state :expected-version])))))
 
 
+(def ^:dynamic *application* nil)
+
+
+(defn- publish-fixture!
+  "Offline fixture writes bypass the HTTP publication path. Invalidate the
+   changed owners before the next request can export a browser plan."
+  [storage write!]
+  (epoch/call-with-published-write!
+    storage
+    (fn []
+      (let [[seeds result] (binding [access/*offline?* true] (write!))
+            branch (vs/current-branch-id storage)
+            router (:app *application*)]
+        (router/invalidate-cached-branch! router branch seeds)
+        (router/invalidate-affected-ctxs! router branch seeds)
+        result))))
+
+
 (defn- retained-reference!
   "An older scoped overlay on a descendant may still address the use by UUID."
   [origin token storage owner binding-id]
   (let [input (:input-type-fn-id (sp/read-entity storage :fn owner))
-        [descendant dependent] (binding [access/*offline?* true]
-                                 (let [child (sp/create-entity storage :fn {:name "stored-profile-descendant"
-                                                                            :parent-ids [owner] :input-type-fn-id input})
-                                       binding (sp/create-entity storage :input-binding
-                                                                 {:fn-id (:id child) :scope-path [binding-id]
-                                                                  :target-path [(ids/slot-id uppercase :string)]
-                                                                  :expression-kind "value" :value-present true :value "scoped"})]
-                                   [(:id child) (:id binding)]))
+        [descendant dependent] (publish-fixture! storage
+                                                 (fn []
+                                                   (let [child (sp/create-entity storage :fn {:name "stored-profile-descendant"
+                                                                                              :parent-ids [owner] :input-type-fn-id input})
+                                                         binding (sp/create-entity storage :input-binding
+                                                                                   {:fn-id (:id child) :scope-path [binding-id]
+                                                                                    :target-path [(ids/slot-id uppercase :string)]
+                                                                                    :expression-kind "value" :value-present true :value "scoped"})]
+                                                     [#{(:id child)} [(:id child) (:id binding)]])))
         proposal {:fn-id owner :binding-id binding-id :action "remove"}]
     (try
       (is (= 409 (:http (command origin token "preview" (assoc proposal :fn-id descendant)))))
@@ -204,8 +224,8 @@
       (is (= 409 (:http (command origin token "preview" (assoc proposal :action "edit" :value "would orphan")))))
       (is (= uppercase (:ref-fn-id (sp/read-entity storage :input-binding binding-id))))
       (finally
-        (binding [access/*offline?* true vs/*tombstone-delete?* true]
-          (sp/delete-entity storage :input-binding dependent))))))
+        (binding [vs/*tombstone-delete?* true]
+          (publish-fixture! storage #(vector #{descendant} (sp/delete-entity storage :input-binding dependent))))))))
 
 
 (defn- remove-hidden-reference!
@@ -596,20 +616,19 @@
         child (:id (first (sp/query-entities storage :fn {:name name})))
         path ["profile" "name"]]
     (when (is (<= 200 (:status created) 299))
-      (binding [access/*offline?* true]
-        (let [parent-input (:input-type-fn-id (sp/read-entity storage :fn lesson/root))
-              members (sp/query-entities storage :fn-slot {:fn-id parent-input})
-              record (:id (sp/create-entity storage :fn {}))]
-          (sp/create-entities storage :fn-slot
-                              (mapv #(assoc (select-keys % [:slot-id :position :input-default]) :fn-id record) members))
-          (sp/update-entity storage :fn child {:input-type-fn-id record})))
+      (publish-fixture! storage
+                        (fn []
+                          (let [parent-input (:input-type-fn-id (sp/read-entity storage :fn lesson/root))
+                                members (sp/query-entities storage :fn-slot {:fn-id parent-input})
+                                record (:id (sp/create-entity storage :fn {}))]
+                            (sp/create-entities storage :fn-slot
+                                                (mapv #(assoc (select-keys % [:slot-id :position :input-default]) :fn-id record) members))
+                            (sp/update-entity storage :fn child {:input-type-fn-id record})
+                            [#{child record} nil])))
       (is (some #(= path (:bind-path %)) (get-in (subtree origin token child) [:fields 0 :fields])))
       (let [bound (change! origin token {:fn-id child :action "bind" :path path :value "Inherited path"})]
         (is (true? (:committed bound)) (pr-str bound))
         (is (= "Inherited path" (run-profile-name origin token child {:email "e"})))))))
-
-
-(def ^:dynamic *application* nil)
 
 
 (defn- with-application
@@ -660,8 +679,12 @@
     (exercise-whole-record! origin token storage)
     (exercise-whole-reference! origin token storage)
     (exercise-pair! origin token storage)
-    (exercise-local-input-contract! origin token storage)
-    (when (= "1" (System/getenv "GD_STRUCTURED_INPUT_PLAYWRIGHT"))
+    (exercise-local-input-contract! origin token storage)))
+
+
+(deftest browser-reference-picker
+  (when (= "1" (System/getenv "GD_STRUCTURED_INPUT_PLAYWRIGHT"))
+    (let [{:keys [origin handler token storage ctx app]} *application*]
       (exercise-reference-picker! origin handler token storage ctx app))))
 
 

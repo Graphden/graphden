@@ -553,7 +553,14 @@
             (is (= "An edit after activation" (:description (sp/read-entity child :fn (:id result)))))
             (sp/update-entity child :fn (:id result) {:description (:description new-active)})
             (epoch/seed-watermark! child)
-            (binding [pg-crud/*create-entity-override*
+            (binding [pg-crud/*create-entities-override*
+                      (fn [ds entity rows fields]
+                        (let [written (binding [pg-crud/*create-entities-override* nil]
+                                        (pg-crud/create-entities ds entity rows fields))]
+                          (when (= :fn-version entity)
+                            (swap! deletes into (comp (filter :deleted-at) (map :fn-id)) written))
+                          written))
+                      pg-crud/*create-entity-override*
                       (fn [ds entity data fields]
                         (when (and (= :fn-version entity) (:deleted-at data)) (swap! deletes conj (:fn-id data)))
                         (when (and (= :fn-version entity) (= (:id initial) (:fn-id data)) (= "editor" (:name data)))

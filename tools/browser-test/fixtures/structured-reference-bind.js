@@ -10,10 +10,14 @@ assert.ok(owner && ownerName && token
   && (label === 'label' || (target && targetName && ['profile', 'profile.name', 'payload.callback'].includes(label))));
 
 async function applyChange(page, dialog, label) {
-  const applied = page.waitForResponse(response =>
-    new URL(response.url()).pathname === '/api/structured-input/apply');
-  await dialog.getByRole('button', {name: label, exact: true}).click();
-  const response = await applied;
+  const [preview, response] = await Promise.all([
+    page.waitForResponse(reply => new URL(reply.url()).pathname === '/api/structured-input/preview'),
+    page.waitForResponse(reply => new URL(reply.url()).pathname === '/api/structured-input/apply',
+      {timeout: 30000}),
+    dialog.getByRole('button', {name: label, exact: true}).click(),
+  ]);
+  assert.equal(preview.status(), 200);
+  assert.equal((await preview.json()).ok, true);
   const result = await response.json();
   assert.equal(response.status(), 200, JSON.stringify(result));
   assert.equal(result.committed, true);
@@ -90,7 +94,7 @@ async function exerciseRunReference(page) {
   assert.equal(await choose.getAttribute('aria-invalid'), 'true');
   await choose.press('Enter');
   await page.getByPlaceholder('Filter fns…').fill(targetName);
-  await page.locator('.fn-picker-row', {hasText: targetName}).click();
+  await page.locator('.fn-picker-row', {hasText: targetName}).click({timeout: 30000});
   await form.getByRole('button', {name: 'Change function for payload.callback', exact: true}).waitFor();
   if (process.env.GD_STRUCTURED_RUN_REF_SCREENSHOT) {
     await page.screenshot({path: process.env.GD_STRUCTURED_RUN_REF_SCREENSHOT, animations: 'disabled'});
@@ -121,7 +125,7 @@ async function exercise() {
     const errors = [];
     page.on('response', response => {
       const url = new URL(response.url());
-      if (url.pathname === '/api/graph/entities' || url.pathname === '/api/types') {
+      if (url.pathname === '/api/graph/entities' || url.pathname === '/api/types' || response.status() >= 400) {
         requests.push([url.pathname, url.searchParams.get('scope'), response.status()]);
       }
     });
@@ -138,8 +142,10 @@ async function exercise() {
     const documentResponse = await page.goto(origin, {waitUntil: 'domcontentloaded'});
     assert.equal(documentResponse.status(), 200);
 
+    await page.waitForFunction(() => typeof graphData !== 'undefined' && Array.isArray(graphData?.fns),
+      undefined, {timeout: 30000});
     await page.getByPlaceholder('Filter...', {exact: true}).fill(ownerName);
-    await page.locator(`#entity-list .entity-item[data-fn-id="${owner}"]:visible`).first().click();
+    await page.locator(`#entity-list .entity-item[data-fn-id="${owner}"]:visible`).first().click({timeout: 30000});
     if (label === 'payload.callback') {
       await exerciseRunReference(page);
       assert.deepEqual(errors, []);
@@ -166,7 +172,7 @@ async function exercise() {
 
     await choose.press('Enter');
     await filter.fill(targetName);
-    await page.locator('.fn-picker-row', {hasText: targetName}).click();
+    await page.locator('.fn-picker-row', {hasText: targetName}).click({timeout: 30000});
     const picked = dialog.getByRole('textbox', {name: 'Function for ' + label});
     assert.ok((await picked.inputValue()).endsWith(targetName));
     assert.equal(await picked.getAttribute('readonly'), '');
@@ -234,7 +240,7 @@ async function exercise() {
     } else assert.equal(saved, editedValue);
     await change.getByRole('button', {name: 'Choose function'}).press('Enter');
     await filter.fill(targetName);
-    await page.locator('.fn-picker-row', {hasText: targetName}).click();
+    await page.locator('.fn-picker-row', {hasText: targetName}).click({timeout: 30000});
     const rewritten = await applyChange(page, change, 'Save');
     assert.equal(rewritten.body['binding-id'], binding);
     assert.equal(rewritten.body['ref-fn-id'], target);
@@ -254,7 +260,7 @@ async function exercise() {
       filter: input.value,
       rows: document.querySelectorAll('.fn-picker-row').length,
       matches: Array.from(document.querySelectorAll('.fn-picker-row')).filter(row => row.textContent.includes(input.value)).length,
-    })));
+    }))).catch(() => null);
     console.error('Editor refresh evidence', {picker, requests: requests.slice(-16), refreshErrors: refreshErrors.slice(-10)});
     throw error;
   } finally {

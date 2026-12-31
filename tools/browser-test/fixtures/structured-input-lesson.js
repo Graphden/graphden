@@ -60,16 +60,17 @@ async function installLesson(page) {
     function _tourOwnedBranch(state) { return state.sandboxBranch; }
     function _tourSessionBranch() { return 'fixture-lesson'; }
     function _tourPrincipalMatches() { return true; }
-    window.installFixtureReceipt = lesson => {
+    window.installFixtureReceipt = catalogue => {
+      const [lesson] = catalogue.lessons;
       authored = lesson;
-      _tourLessons = {'structured-templates': {[lesson.id]: lesson['template-id']}};
+      _tourLessons = catalogue;
       // This fixture begins after sample setup. The real Extend/branch
       // receipt lifecycle is checked separately.
-      _tourState = {lessonId: '43', sandboxBranch: 'fixture-lesson',
+      _tourState = {lessonId: lesson.id, sandboxBranch: 'fixture-lesson',
         sandboxBranchId: 'fixture-branch-id', sandboxBaseBranchId: 'fixture-base-id', created: [
           {type: 'branch', id: 'fixture-branch-id', name: 'fixture-lesson',
             'base-branch-id': 'fixture-base-id', receipt: 'created'},
-          {type: 'fn', id: window.lessonRootId, name: 'tutorial-structured-profile',
+          {type: 'fn', id: window.lessonRootId, name: lookups.fnMap.get(window.lessonRootId).name,
             'parent-id': lesson['template-id'], 'namespace-id': null, 'branch-id': 'fixture-branch-id',
             receipt: 'created'},
         ]};
@@ -139,13 +140,14 @@ async function exercise() {
     page.on('pageerror', error => pageErrors.push(error.message));
     await page.goto(origin);
     await installLesson(page);
-    const lesson = await page.evaluate(async () => {
+    const catalogue = await page.evaluate(async () => {
       const response = await fetch('/fixture/lesson');
       if (!response.ok) throw new Error('Could not load the authored lesson');
       return response.json();
     });
-    assert.equal(lesson.id, '43');
-    await page.evaluate(data => window.installFixtureReceipt(data), lesson);
+    const [lesson] = catalogue.lessons;
+    assert.equal(lesson.slug, 'structured-input');
+    await page.evaluate(data => window.installFixtureReceipt(data), catalogue);
     const [, , findName, bindName, openRun, runResult] = lesson.steps;
     const checked = step => page.evaluate(check => _tourCheckPasses(check), step.check);
     assert.equal(await checked(bindName), false);
@@ -159,7 +161,13 @@ async function exercise() {
     const dialog = page.getByRole('dialog', {name: 'Bind profile.name'});
     assert.equal(await checked(findName), true);
     await dialog.getByRole('textbox', {name: 'Value for profile.name'}).fill('Ada');
-    await dialog.getByRole('button', {name: 'Bind', exact: true}).click();
+    const [applied] = await Promise.all([
+      page.waitForResponse(response => new URL(response.url()).pathname === '/api/structured-input/apply',
+        {timeout: 30000}),
+      dialog.getByRole('button', {name: 'Bind', exact: true}).click(),
+    ]);
+    assert.equal(applied.status(), 200);
+    assert.equal((await applied.json()).committed, true);
     await page.getByRole('button', {name: 'Structured inputs', exact: true}).waitFor();
     assert.equal(await checked(bindName), true);
     assert.equal(await checked(openRun), false);

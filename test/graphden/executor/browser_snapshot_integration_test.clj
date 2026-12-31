@@ -40,7 +40,7 @@
     [graphden.versioning.storage.core :as vs]))
 
 
-(use-fixtures :once (ga/fixture (ns-name *ns*)) editor-inputs/fixture)
+(use-fixtures :once setup/ensure-build-hashes-fixture (ga/fixture (ns-name *ns*)) editor-inputs/fixture)
 
 
 (defn- install!

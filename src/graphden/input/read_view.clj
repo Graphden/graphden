@@ -31,7 +31,7 @@
 
 
 (defn with-application-reads
-  "Share physical reads for one installed router. Authorization, comparison
+  "Share physical reads for one router snapshot. Authorization, comparison
    with the installation and closure budgets still run for each factory."
   [storage authorize! f]
   (binding [*application-reads* [authorize! (batch/open-scope storage)]]
@@ -379,9 +379,10 @@
         (catch clojure.lang.ExceptionInfo error
           ;; A union can exceed the per-factory budget. Stop prefetching this
           ;; batch and leave every individual limit in force.
-          (when-not (= {:type :input/unresolved-contract :code :stored-input-function-limit}
-                       (select-keys (ex-data error) [:type :code]))
-            (throw error)))))))
+          (let [{:keys [type code]} (ex-data error)]
+            (when-not (or (= :storage-error/candidate-limit type)
+                          (and (= :input/unresolved-contract type) (= :stored-input-function-limit code)))
+              (throw error))))))))
 
 
 (defn- collect*

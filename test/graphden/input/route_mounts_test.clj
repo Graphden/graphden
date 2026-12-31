@@ -329,3 +329,21 @@
                                      {:group :empty :children []}
                                      {:group :second :children [{:target second-route}]}]}]
     (is (= [first-route second-route] (mounts/route-values tree :target)))))
+
+
+(deftest branch-router-groups-reads-inside-its-own-snapshot
+  (let [store (Object.)
+        policy (constantly nil)
+        handler (random-uuid)
+        events (atom [])]
+    (with-redefs [stock/with-snapshot (fn [_ f] (f store policy))
+                  view/with-application-reads (fn [storage authorize! f]
+                                                (swap! events conj [:start storage authorize!])
+                                                (let [build (f storage authorize!)]
+                                                  (swap! events conj :end)
+                                                  build))
+                  mounts/prepare-application-in-snapshot (fn [_ storage authorize! root _]
+                                                           (swap! events conj [:prepare storage authorize! root])
+                                                           #(swap! events conj :build))]
+      (is (= [[:start store policy] [:prepare store policy handler] :end :build]
+             (mounts/prepare-stock-application {} handler))))))

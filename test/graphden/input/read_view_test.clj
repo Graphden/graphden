@@ -303,3 +303,20 @@
     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Denied"
           (view/with-application-reads storage deny!
                                        #(view/prefetch-mounts! %1 roots %2))))))
+
+
+(deftest prefetch-budget-fallback-preserves-individual-limits
+  (let [roots (vec (repeatedly 2 random-uuid))
+        storage (remote/from-bundle {:fn (mapv #(hash-map :id %) roots)})
+        read! batch/read-through]
+    (with-redefs [batch/read-through
+                  (fn [scope store kind ids field fetch]
+                    (when (and (= :fn-slot kind) (some #{(last roots)} ids))
+                      (throw (ex-info "Limit" {:type :storage-error/candidate-limit})))
+                    (read! scope store kind ids field fetch))]
+      (view/with-application-reads storage (constantly nil)
+                                   (fn [store policy]
+                                     (view/prefetch-mounts! store roots policy)
+                                     (is (contains? (:fns (view/collect store (first roots) policy)) (first roots)))
+                                     (is (thrown-with-msg? clojure.lang.ExceptionInfo #"Limit"
+                                           (view/collect store (last roots) policy))))))))

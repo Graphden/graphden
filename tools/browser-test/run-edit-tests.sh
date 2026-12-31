@@ -494,8 +494,15 @@ failure_signature() {
   # raw DOM dump. Their structured frame receipt is the precise failure site.
   message="$(grep -m1 -E '"diagnostic":"ui-graph-walk-failure"' "$1" || true)"
   if [ -n "$message" ]; then printf '%s\n' "$message"; return 0; fi
-  message="$({ grep -m1 -E '^[[:space:]]*✗ ' "$1" || grep -m1 -E '[A-Za-z]*Error: ' "$1"; } 2>/dev/null)"
+  message="$({ grep -m1 -E '^[[:space:]]*✗ ' "$1" || grep -m1 -E '[A-Za-z]*Error: |AssertionError \[ERR_ASSERTION\]: ' "$1"; } 2>/dev/null)"
   [ -n "$message" ] || return 0
+  # Node's strict assertions often share a generic message. Keep the
+  # source line intact so two different assertions retain their retries.
+  if [[ "$message" == *'AssertionError [ERR_ASSERTION]:'* ]]; then
+    locator="$(grep -m1 -E '^[[:space:]]+at .*\.([cm]?js):[0-9]+:[0-9]+' "$1" || true)"
+    printf '%s %s\n' "$message" "$locator"
+    return 0
+  fi
   # A Playwright timeout also records the selector. Preserve it so two
   # different waits in one test cannot be mistaken for the same failure.
   if [[ "$message" == *TimeoutError:* ]]; then

@@ -44,6 +44,7 @@ case "$step" in
   pass) echo "  ✓ ok"; exit 0 ;;
   skip:*) echo "SKIP: \${step#skip:}"; exit 0 ;;
   fail:*) echo "  ✗ \${step#fail:}" >&2; exit 1 ;;
+  strict:*) echo "AssertionError [ERR_ASSERTION]: create input probe" >&2; echo "    at probe (helper.js:\${step#strict:}:5)" >&2; exit 1 ;;
   timeout:*) echo "TimeoutError: locator.waitFor: Timeout 20000ms exceeded" >&2; echo "  - waiting for locator('\${step#timeout:}')" >&2; exit 1 ;;
   diagnostic:*) echo '{"diagnostic":"ui-graph-walk-failure","kind":"timeout","frames":[{"file":"walk","line":'"\${step#diagnostic:}"'}]}' >&2; echo 'FAIL walkthrough; details withheld' >&2; exit 1 ;;
   rebuildfail:*) echo 1 > "$STUB_STATE/rebuilds"; echo 300 > "$STUB_STATE/clock"; echo "  ✗ late cleanup" >&2; exit 1 ;;
@@ -291,7 +292,13 @@ console.log(' the same real assertion twice in a row is deterministic: two attem
   assert(r.code !== 0 && /edit-a\.test\.js\(deterministic\)/.test(r.out), 'red, tagged deterministic', r.out);
 }
 
-console.log(' different failures keep their retries');
+console.log(' strict Node assertions keep distinct source locations');
+{
+  const same = runSuite({'edit-a.test.js': ['strict:21', 'strict:21']});
+  assert(same.attempts('edit-a.test.js') === 2 && same.code !== 0, 'same assertion stops and fails', same.out);
+  const different = runSuite({'edit-a.test.js': ['strict:21', 'strict:22', 'pass']});
+  assert(different.attempts('edit-a.test.js') === 3 && different.code === 0, 'distinct assertions retry', different.out);
+}
 
 console.log(' identical real selector timeouts stop after two attempts');
 {

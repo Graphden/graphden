@@ -30,6 +30,13 @@
      :binding [{:id binding :fn-id owner :slot-id field :value-present true :value {:ref nil :value false}}]}))
 
 
+(deftest structural-comparison-preserves-the-readable-key-alphabet
+  (let [segment? #'migration/simple-segment?]
+    (is (not (segment? "")))
+    (doseq [s (concat (map (comp str char) (range 128)) ["azAZ09_?!.-" "a/b" "a:b" "λ" "путь" "a b"])]
+      (is (= (boolean (re-matches #"[A-Za-z0-9_?!.-]+" s)) (segment? s)) (pr-str s)))))
+
+
 (deftest edn-comparison-retains-representation-inside-maps
   (let [owner #uuid "28fb1167-ef10-42d0-86c0-c577ac882567"
         address [owner [:text]]

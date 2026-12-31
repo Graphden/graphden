@@ -100,12 +100,27 @@
   (printed-sha256 #(pr (canonical value))))
 
 
+(defn- simple-segment?
+  "Check the unambiguous ASCII alphabet without a regex matcher per map key."
+  [^String s]
+  (let [n (String/.length s)]
+    (and (pos? n)
+         (loop [i 0]
+           (or (= i n)
+               (let [c (int (String/.charAt s i))]
+                 (and (or (<= (int \a) c (int \z))
+                          (<= (int \A) c (int \Z))
+                          (<= (int \0) c (int \9))
+                          (not= -1 (String/.indexOf "_?!.-" c)))
+                      (recur (inc i)))))))))
+
+
 (defn- unambiguous-key?
   [key]
   (or (string? key) (uuid? key)
       (and (keyword? key)
-           (re-matches #"[A-Za-z0-9_?!.-]+" (name key))
-           (or (nil? (namespace key)) (re-matches #"[A-Za-z0-9_?!.-]+" (namespace key))))
+           (simple-segment? (name key))
+           (or (nil? (namespace key)) (simple-segment? (namespace key))))
       (and (vector? key) (every? unambiguous-key? key))))
 
 
@@ -115,15 +130,19 @@
     (identical? left right) true
 
     (and (map? left) (map? right) (not (sorted? right)) (= (count left) (count right)))
-    (every? (fn [[name value]]
-              (when (unambiguous-key? name)
-                (when-let [entry (find right name)]
-                  (and (structural-edn-equal? name (key entry))
-                       (structural-edn-equal? value (val entry))))))
-            left)
+    (reduce-kv (fn [_ k value]
+                 (if (and (unambiguous-key? k)
+                          (when-let [entry (find right k)]
+                            (and (structural-edn-equal? k (key entry))
+                                 (structural-edn-equal? value (val entry)))))
+                   true
+                   (reduced false))) true left)
 
     (and (vector? left) (vector? right) (= (count left) (count right)))
-    (every? true? (map structural-edn-equal? left right))
+    (loop [i 0]
+      (or (= i (count left))
+          (and (structural-edn-equal? (nth left i) (nth right i))
+               (recur (inc i)))))
 
     (and (set? left) (set? right) (not (sorted? right)) (= (count left) (count right)))
     (every? (fn [value]

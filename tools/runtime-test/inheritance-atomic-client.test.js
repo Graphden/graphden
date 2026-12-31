@@ -42,6 +42,21 @@ function harness({ orphans = [], accepted = true, stale = false, allowed = true,
 }
 
 (async () => {
+  const picker = harness().ctx;
+  const rows = new Map();
+  const put = (id, ...parents) => rows.set(id, {id, 'parent-ids': parents});
+  put('root'); put('parent', 'root'); put('self', 'parent');
+  put('sibling', 'root'); put('other'); put('partial', 'missing');
+  put('private'); rows.get('private')['concealed?'] = true;
+  put('diamond', 'sibling', 'self');
+  for (let i = 0; i < 5000; i++) put(i, i ? i - 1 : 'diamond');
+  picker.lookups = {fnMap: rows};
+  const info = picker.compatibleMIParentInfo('self', ['parent']);
+  assert.deepEqual([...info.candidateIds], ['root', 'sibling', 'partial', 'private']);
+  assert.match(info.rejected[4999], /cycle/);
+  assert.match(info.rejected.other, /shared root/);
+  assert(picker.compatibleMIParentInfo('self', ['partial']).candidateIds.has('other'));
+
   for (const parents of [[], ['parent-A'], ['parent-A', 'parent-B']]) {
     const h = harness();
     assert.equal(await h.ctx.performReparentCascade('F', parents), true);

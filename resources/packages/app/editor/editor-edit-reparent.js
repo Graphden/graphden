@@ -3,14 +3,9 @@
 // button; the right edge of the row carries a `+` add-MI-parent
 // button whose picker is filtered to compatible candidates.
 //
-// "Compatible" MI candidate = a fn that:
-//   - shares a base-fn with at least one current parent (so the
-//     merged interface inherits a coherent slot vocabulary),
-//   - sets at least one own substantive binding (value/ref/list)
-//     whose slot is NOT already substantively bound by a current
-//     parent (otherwise MI just stacks redundant bindings),
-//   - doesn't cycle (`wouldCycle`); the arg-name collision rule is
-//     the server's (`mi-collision-rej`).
+// The local picker can prove cycles and disjoint roots from parent edges.
+// Only the server preview sees the complete structured input and can
+// decide whether the proposed combination conflicts.
 //
 // 0-parent case: the "set parent…" strip on the root card opens the
 // fn-picker directly (no chooser popover), and the chosen fn becomes
@@ -28,111 +23,45 @@
 // COMPATIBILITY FILTER
 // =============================================================================
 
-// Walk the parent-id closure of `fnId` and return the set of fn-ids
-// that have NO parents themselves (= base-fns). For a base-fn, this
-// is `{fnId}`; for a composed fn it's the deepest layer of the chain.
-function _baseFnsOf(fnId) {
-  const out = new Set();
-  if (!lookups?.fnMap) return out;
-  const visited = new Set();
-  const stack = [fnId];
-  while (stack.length) {
-    const cur = stack.pop();
-    if (!cur || visited.has(cur)) continue;
-    visited.add(cur);
-    const f = lookups.fnMap.get(cur);
-    if (!f) continue;
-    const pids = f['parent-ids'] || [];
-    if (pids.length === 0) {
-      out.add(cur);
-    } else {
-      for (const p of pids) stack.push(p);
+// A visited set bounds both walks on deep chains and shared diamonds.
+function parentClosure(seeds, adjacent) {
+  const seen = new Set(seeds);
+  for (const id of seen) {
+    for (const next of adjacent(id) || []) seen.add(next);
+  }
+  return seen;
+}
+
+function compatibleMIParentInfo(targetFnId, currentParentIds) {
+  const rows = lookups?.fnMap ?? new Map();
+  const children = new Map();
+  const unknown = new Set();
+  for (const [id, row] of rows) {
+    const parents = row['parent-ids'];
+    if (row['concealed?'] || !Array.isArray(parents)) unknown.add(id);
+    for (const parent of parents || []) {
+      if (!rows.has(parent)) unknown.add(parent);
+      if (!children.has(parent)) children.set(parent, []);
+      children.get(parent).push(id);
     }
   }
-  return out;
-}
 
-// Slot-ids that this fn has an OWN substantive binding for — i.e. a
-// binding row that actually configures the slot (value, ref-fn-id, or
-// list-append flag). Pure `:rename-to`-only bindings don't count: they
-// just relabel an inherited slot, so a parent that ONLY renames isn't
-// "substantively setting" args (per the user's "not the ones with
-// different names, but genuinely different" rule).
-function _substantiveBoundSlotIds(fnId) {
-  const out = new Set();
-  if (!lookups?.bindingsByFn) return out;
-  const bindings = lookups.bindingsByFn.get(fnId) || [];
-  for (const b of bindings) {
-    if (!b['slot-id']) continue;
-    const isSubstantive = b.value != null
-                       || b['ref-fn-id']
-                       || b['list-append']
-                       || b.terminal;
-    if (isSubstantive) out.add(b['slot-id']);
-  }
-  return out;
-}
-
-// Reason text — explanation surfaced in the disabled Add-MI button's
-// `title` so the user understands why the affordance is greyed out.
-function _miCandidateRejectionReason(targetFnId, candidateId,
-                                     currentParentIds, existingBaseFns,
-                                     existingSubstantiveSlots) {
-  if (candidateId === targetFnId) return 'cycle: same fn';
-  if (currentParentIds.includes(candidateId)) return 'already a parent';
-  const cyc = (typeof wouldCycle === 'function')
-              ? wouldCycle(targetFnId, candidateId) : { ok: true };
-  if (!cyc.ok) return cyc.reason;
-  const candidateBase = _baseFnsOf(candidateId);
-  if (existingBaseFns.size > 0) {
-    let shared = false;
-    candidateBase.forEach(cb => { if (existingBaseFns.has(cb)) shared = true; });
-    if (!shared) return 'different base-fn — MI requires a shared root';
-  }
-  // A fn whose bindings are not LOADED (a light row from the Explorer or
-  // the search scope — `lookups` holds bindings for the open subtree only)
-  // is unknown, not incompatible: the picker searches the whole graph and
-  // the server judges the write. Only a fn we can see setting nothing is
-  // rejected here.
-  if (!lookups?.bindingsByFn?.has(candidateId)) return null;
-  const candidateSlots = _substantiveBoundSlotIds(candidateId);
-  if (candidateSlots.size === 0) {
-    return 'sets no substantive args of its own — MI would add nothing';
-  }
-  let allOverlap = true;
-  candidateSlots.forEach(sid => {
-    if (!existingSubstantiveSlots.has(sid)) allOverlap = false;
-  });
-  if (allOverlap) {
-    return 'every arg this fn sets is already configured by an existing parent';
-  }
-  // No client-side name-collision verdict here either — see
-  // `addMIParentInline`: the server's `mi-collision-rej` is the rule.
-  return null;
-}
-
-// Returns `{ candidateIds: Set<string>, rejected: { fnId: reason } }`
-// for the picker's two states (allow-list + disabled-button reason).
-function compatibleMIParentInfo(targetFnId, currentParentIds) {
+  const ancestors = parentClosure(currentParentIds, id => rows.get(id)?.['parent-ids']);
+  const complete = ancestors.size && ![...ancestors].some(id => !rows.has(id) || unknown.has(id));
+  // Descendants of any current ancestor share a root. Candidates behind a
+  // missing or concealed edge must remain eligible for a server preview.
+  const possible = complete && parentClosure([...ancestors, ...unknown], id => children.get(id));
+  const cycles = parentClosure([targetFnId], id => children.get(id));
+  const existing = new Set(currentParentIds);
   const candidates = new Set();
   const rejected = {};
-  if (!lookups?.fnMap) return { candidateIds: candidates, rejected };
-  const existingBaseFns = new Set();
-  for (const pid of currentParentIds) {
-    _baseFnsOf(pid).forEach(b => { existingBaseFns.add(b); });
+  for (const id of rows.keys()) {
+    if (existing.has(id)) rejected[id] = 'already a parent';
+    else if (cycles.has(id)) rejected[id] = 'cycle: candidate depends on this function';
+    else if (possible && !possible.has(id)) rejected[id] = 'different base-fn — MI requires a shared root';
+    else candidates.add(id);
   }
-  const existingSubstantiveSlots = new Set();
-  for (const pid of currentParentIds) {
-    _substantiveBoundSlotIds(pid).forEach(s => { existingSubstantiveSlots.add(s); });
-  }
-  lookups.fnMap.forEach((_, fid) => {
-    const r = _miCandidateRejectionReason(targetFnId, fid, currentParentIds,
-                                          existingBaseFns,
-                                          existingSubstantiveSlots);
-    if (r === null) candidates.add(fid);
-    else rejected[fid] = r;
-  });
-  return { candidateIds: candidates, rejected };
+  return {candidateIds: candidates, rejected};
 }
 
 // =============================================================================
@@ -219,8 +148,7 @@ function addMIParentInline(fn, anchorEl) {
   const current = fn['parent-ids'] || [];
   // The picker searches the WHOLE graph (its rows come from the server),
   // while `compatibleMIParentInfo` only knows the fns `lookups` holds — so
-  // it can rule fns OUT (a cycle, an already-parent, a loaded fn that sets
-  // nothing) but never rule the graph out. Exclude the known rejects and
+  // it can rule fns OUT (a cycle, an already-parent, a disjoint root) but never rule the graph out. Exclude the known rejects and
   // let the pick be validated (client, then server) like any re-parent.
   const { rejected } = compatibleMIParentInfo(fn.id, current);
   const exclude = Object.keys(rejected || {});

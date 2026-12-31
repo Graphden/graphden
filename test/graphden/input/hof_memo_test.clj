@@ -51,3 +51,18 @@
     (is (not (shared? (assoc-in plan [:closures b :record-addresses] #{[[root []] [field]]}))))
     (is (not (shared? (assoc-in plan [:closures b :parameter-surface :root :fields 0 :fields 0 :type] :int))))
     (is (not (shared? (assoc-in plan [:value-obligations cell] [:extra-check]))))))
+
+
+(deftest capture-types-are-shared-without-sharing-values-or-binder-order
+  (let [forward (array-map :x 'u :y 'v)
+        backward (array-map :y 'v :x 'u)
+        normalize (memo/capture-normalizer [forward backward])
+        key-for (fn [t v] (memo/capture-key normalize [:read t [:value t v]]))
+        first-key (key-for forward 1)
+        next-key (key-for forward 2)]
+    (is (= forward backward))
+    (is (= '[:read {:x a0 :y a1} [:value {:x a0 :y a1} 1]] first-key))
+    (is (= '[:read {:x a1 :y a0} [:value {:x a1 :y a0} 1]] (key-for backward 1)))
+    (is (identical? (second first-key) (second next-key)))
+    (is (not= first-key next-key))
+    (is (= '[:list a0] (normalize '[:list w])))))

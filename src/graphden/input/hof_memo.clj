@@ -3,7 +3,10 @@
   (:require
     [graphden.input.list-read-domain :as list-domain]
     [graphden.input.variables :as variables]
-    [graphden.types.core :as types]))
+    [graphden.types.core :as types])
+  (:import
+    (java.util
+      IdentityHashMap)))
 
 
 (def ^:private callback-arguments
@@ -153,13 +156,29 @@
                        [address (update program :body body-key)]))) checked)))
 
 
+(defn capture-normalizer
+  "Share only checked plan types. Equal maps can visit binders in different
+   orders, so index by identity. Publish a read-only table of thread-safe
+   delays, never retaining values or types supplied by an invocation."
+  [types]
+  (let [index (IdentityHashMap.)]
+    (doseq [t types
+            :when (and (coll? t) (not (IdentityHashMap/.containsKey index t)))]
+      (IdentityHashMap/.put index t (delay (variables/canonical-value-binders t))))
+    (fn [t]
+      (if (keyword? t)
+        t
+        (if-let [entry (IdentityHashMap/.get index t)]
+          @entry
+          (variables/canonical-value-binders t))))))
+
+
 (defn capture-key
   "Normalize scope-local value binders on the symbolic path to a capture."
-  [value]
-  (let [normalize variables/canonical-value-binders]
-    (case (first value)
-      :computation (-> value (update 3 normalize) (update 4 #(update-vals % capture-key)))
-      :read (-> value (update 1 normalize) (update 2 capture-key))
-      :record (update value 1 #(update-vals % capture-key))
-      (:value :cell :closure :record-input :graphden.input.memo/writer-cell) (update value 1 normalize)
-      value)))
+  [normalize value]
+  (case (first value)
+    :computation (-> value (update 3 normalize) (update 4 #(update-vals % (partial capture-key normalize))))
+    :read (-> value (update 1 normalize) (update 2 (partial capture-key normalize)))
+    :record (update value 1 #(update-vals % (partial capture-key normalize)))
+    (:value :cell :closure :record-input :graphden.input.memo/writer-cell) (update value 1 normalize)
+    value))

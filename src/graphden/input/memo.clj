@@ -182,6 +182,11 @@
                 {} scopes)
         computations (computation-types expressions)]
     (cond-> plan
+      (some (comp seq :external val) (::checked-hof-keys plan))
+      (assoc ::normalize-capture
+             (hof-memo/capture-normalizer
+               (concat (vals types) (vals computations)
+                       (map (fn [{:keys [memo-type type]}] (or memo-type type)) (vals expressions)))))
       (seq types) (assoc ::lookup-types types)
       (seq computations) (assoc ::computation-types computations))))
 
@@ -296,7 +301,7 @@
                                 (cond-> [:record (into {} (map (fn [[name child]] [name (token anchor child)])) fields)]
                                   (seq (get supplied address)) (conj [:whole-input (get cells address)]))
                                 (= :closure op) (if-let [{:keys [body external]} callback]
-                                                  [::checked-callback body (mapv #(hof-memo/capture-key (token anchor %)) external)]
+                                                  [::checked-callback body (mapv #(hof-memo/capture-key (get ir ::normalize-capture variables/canonical-value-binders) (token anchor %)) external)]
                                                   [:closure type (get cells address)])
                                 (and (= :invoke op) (inside? anchor (first address))
                                      (contains? (::raw-ring/dictionary-selections ir) address))

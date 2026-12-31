@@ -21,6 +21,7 @@ async function observeUIPlanLoads(page) {
     }
   });
   await page.addInitScript(({names, decoderSource}) => {
+    if (location.href === 'about:blank') return; // Cleanup navigation has no editor or secure context.
     // Only checked-in helper source is evaluated; no server data is executable.
     const {componentsForRequest, decode} = Function('return (' + decoderSource + ')()')();
     const components = new Set(names), loads = new Map(), pending = new Set(), failures = [];

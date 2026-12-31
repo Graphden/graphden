@@ -68,6 +68,7 @@ async function observeRootServerCalls(page) {
   const events = [];
   await page.exposeFunction('__gdRootServerReceipt', event => { events.push(event); });
   await page.addInitScript(() => {
+    if (location.href === 'about:blank') return; // Cleanup navigation has no editor or secure context.
     const document = crypto.randomUUID();
     let order = 0, root = 0, installed = null, nextLifetime = 0;
     const pending = new Set(), signals = new WeakMap();

@@ -967,6 +967,25 @@
       (is (= [:fn :fn] @reads)))))
 
 
+(deftest recovery-reads-only-selected-owners-and-their-slot-types
+  (let [[a b c base slot other] (repeatedly 6 random-uuid)
+        reads (atom [])
+        rows (mapv #(hash-map :id % :name "local" :parent-ids [base]) [c b a])]
+    (with-redefs [sp/query-entities (fn [_ entity filters]
+                                      (swap! reads conj [entity (set (:fn-id filters))])
+                                      (case entity
+                                        :fn (conj rows {:id base} {:id other :org-id "outside" :name "other" :parent-ids [base]})
+                                        :fn-slot [{:fn-id b :slot-id slot}]
+                                        :input-binding [{:fn-id c :ref-fn-id b}
+                                                        {:fn-id a :ref-fn-id c :org-id "outside"}]))
+                  sp/read-entities (fn [_ entity ids]
+                                     (swap! reads conj [entity (set ids)])
+                                     {slot {:id slot :type-fn-id a}})
+                  owned/owned-fn-id? (constantly false)]
+      (is (= [a b c] (#'br-recheck/ordered-user-fn-ids {:storage {} :executor-orgs #{}})))
+      (is (= [[:fn #{}] [:fn-slot #{a b c}] [:slot #{slot}] [:input-binding #{a b c}]] @reads)))))
+
+
 (deftest recovery-order-does-not-use-a-stale-compile-index
   (let [parent (random-uuid)
         child (random-uuid)

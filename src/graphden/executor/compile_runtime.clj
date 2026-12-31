@@ -81,13 +81,32 @@
   (get *impl-override* op))
 
 
+(defn- in-shard
+  [orgs rows]
+  (if orgs
+    (filterv #(org-in-shard? orgs (:org-id %)) rows)
+    rows))
+
+
 (defn- shard-reader
   [storage orgs]
   (fn [entity]
-    (let [rows (sp/query-entities storage entity {})]
-      (if orgs
-        (filterv #(org-in-shard? orgs (:org-id %)) rows)
-        rows))))
+    (in-shard orgs (sp/query-entities storage entity {}))))
+
+
+(defn- selected-edges
+  "Only selected owners contribute outgoing edges to the recovery order.
+   Resolve their slot types through the same snapshot and shard."
+  [storage orgs selected]
+  (let [owned (fn [entity]
+                (into [] (mapcat #(in-shard orgs (sp/query-entities storage entity {:fn-id (vec %)})))
+                      (partition-all 512 selected)))
+        members (owned :fn-slot)
+        slots (into #{} (keep :slot-id) members)]
+    {:slots (into [] (mapcat #(in-shard orgs (vals (sp/read-entities storage :slot %))))
+                  (partition-all 512 slots))
+     :fn-slots members
+     :input-edges (refs/dependency-edges (owned :input-binding))}))
 
 
 (defn- graph-with-edges
@@ -108,7 +127,7 @@
         ids (select-ids rows)]
     (if (next ids)
       (let [selected (set ids)
-            graph (graph-with-edges q (filterv #(contains? selected (:id %)) rows))]
+            graph (assoc (selected-edges storage orgs selected) :fns (filterv #(contains? selected (:id %)) rows))]
         (:ordered (deps/dependency-order (deps/build-reverse-deps graph) ids)))
       ids)))
 

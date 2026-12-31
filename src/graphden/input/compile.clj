@@ -121,7 +121,7 @@
                      context
                      #(into (update-vals (:container-obligations plan) check-record-keys)
                             (into {} (map (fn [[address types]] [address (field-validator indexed (:scopes plan) address types)])) checks)))
-        plan (frame/with-ui-boundaries (cell/bake plan) analysis)]
+        plan (-> (cell/bake plan) (frame/with-ui-boundaries analysis) (frame/with-callback-cells validators))]
     {:whole-record-inputs (:whole-record-inputs plan)
      :query-only? (and (= [:union :null ring/request-type] (get-in analysis [:public-input :routes [:request] :type]))
                        (raw-ring/query-only? analysis plan))

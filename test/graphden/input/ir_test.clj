@@ -4444,16 +4444,16 @@
 
 (deftest callback-cells-allocate-only-on-first-read-and-preserve-lexical-identity
   (let [created (atom [])
-        fresh (fn [address] (swap! created conj address) (input/value-cell nil))
-        parent (#'frame/callback-cells #{:outer :unused} {} fresh)
-        local (#'frame/callback-cells #{:inner :unused} parent fresh)]
+        fresh (fn [address expression check] (swap! created conj [address expression check]) (input/value-cell nil))
+        parent (#'frame/callback-cells {:outer [1 :a] :unused [2 :c]} {} fresh)
+        local (#'frame/callback-cells {:inner [3 :b] :unused [4 :d]} parent fresh)]
     (is (= :missing (get local :unknown :missing)))
     (is (empty? @created))
     (is (identical? (get local :outer) (parent :outer)))
     (is (identical? (local :inner) (get local :inner)))
     (is (nil? @(local :inner)))
-    (is (= [:outer :inner] @created))
-    (is (not (identical? (local :inner) ((#'frame/callback-cells #{:inner} parent fresh) :inner))))))
+    (is (= [[:outer 1 :a] [:inner 3 :b]] @created))
+    (is (not (identical? (local :inner) ((#'frame/callback-cells {:inner [3 :b]} parent fresh) :inner))))))
 
 
 (deftest narrower-producer-rows-retain-the-consumers-lazy-element-check

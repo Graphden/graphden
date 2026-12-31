@@ -230,26 +230,26 @@
 
 
 (defn- resolve-expression
-  [frame address ctx]
-  (let [{:keys [op value source fields scope target-id default default-source nil-when-absent? resolver-call?]}
-        (get (:expressions (:ir frame)) address)]
-    (case op
-      :literal value
-      :closure (lexical-callable frame address target-id ctx)
-      :supplied (if-let [cell (get (:input-sources frame) address)]
-                  @cell
-                  (if-let [entry (find (:supplied frame) address)]
-                    (val entry)
-                    (if default-source
-                      @(get (:cells frame) default-source)
-                      default)))
-      :read (when (or (not nil-when-absent?) (get (:present frame) source))
+  [frame address ctx expression]
+  (case (:op expression)
+    :literal (:value expression)
+    :closure (lexical-callable frame address (:target-id expression) ctx)
+    :supplied (if-let [cell (get (:input-sources frame) address)]
+                @cell
+                (if-let [entry (find (:supplied frame) address)]
+                  (val entry)
+                  (if-let [source (:default-source expression)]
+                    @(get (:cells frame) source)
+                    (:default expression))))
+    :read (let [{:keys [source default-source nil-when-absent?]} expression]
+            (when (or (not nil-when-absent?) (get (:present frame) source))
               (let [selected (if (and default-source (not (get (:present frame) source))) default-source source)
                     v @(get (:cells frame) selected)]
                 (if (contains? (::keyword-lookup/operands (:ir frame)) address)
                   (keyword-lookup/collection-value v)
-                  v)))
-      :record (if (and default-source
+                  v))))
+    :record (let [{:keys [fields default-source]} expression]
+              (if (and default-source
                        (not (ir/record-override-supplied? (:supplied frame) address fields)))
                 (fallback-record frame address default-source fields)
                 (let [view (if (= :any (get (:whole-record-inputs (:ir frame)) address))
@@ -259,28 +259,29 @@
                   (view (into extra-cells (keep (fn [[name child]]
                                                   (when (get (:present frame) child)
                                                     [name (get (:cells frame) child)])))
-                              fields))))
-      :invoke (let [{:keys [base-fn-id argument-paths name delayed-list? effects]} (get (:scopes (:ir frame)) scope)
-                    shared-key (when (contains? (::memo/constant-reads (:ir frame)) scope)
-                                 (:constant-read-key frame))
-                    local-memo? (and (:invocation-local-memo? frame) (nil? shared-key))
-                    clocks (get (::memo/time-inputs (:ir frame)) scope)
-                    captured (when (and clocks (every? (:cells frame) clocks)) (mapv (:cells frame) clocks))]
-                (executor/check-cancel!)
-                (if resolver-call?
-                  ;; The stored-value callable runs once in its binding cell.
-                  ;; Independent resolver bindings must run their own effects.
-                  (invoke-scope frame scope ctx)
-                  (let [input-key (or shared-key (when-not local-memo? (memo/invocation-input-key frame scope)))]
-                    (eager/invoke-compiled
-                      {:target-id target-id :name name :invocation-local-memo? local-memo?
-                       :effects (cond-> effects captured (disj :time))
-                       :specialization (cond-> [base-fn-id argument-paths]
-                                         delayed-list? (conj :delayed-list)
-                                         captured (conj captured))
-                       :input-key input-key}
-                      (fn [_] (invoke-scope frame scope ctx))
-                      (cache-context frame input-key ctx))))))))
+                              fields)))))
+    :invoke (let [{:keys [scope target-id resolver-call?]} expression
+                  {:keys [base-fn-id argument-paths name delayed-list? effects]} (get (:scopes (:ir frame)) scope)
+                  shared-key (when (contains? (::memo/constant-reads (:ir frame)) scope)
+                               (:constant-read-key frame))
+                  local-memo? (and (:invocation-local-memo? frame) (nil? shared-key))
+                  clocks (get (::memo/time-inputs (:ir frame)) scope)
+                  captured (when (and clocks (every? (:cells frame) clocks)) (mapv (:cells frame) clocks))]
+              (executor/check-cancel!)
+              (if resolver-call?
+                ;; The stored-value callable runs once in its binding cell.
+                ;; Independent resolver bindings must run their own effects.
+                (invoke-scope frame scope ctx)
+                (let [input-key (or shared-key (when-not local-memo? (memo/invocation-input-key frame scope)))]
+                  (eager/invoke-compiled
+                    {:target-id target-id :name name :invocation-local-memo? local-memo?
+                     :effects (cond-> effects captured (disj :time))
+                     :specialization (cond-> [base-fn-id argument-paths]
+                                       delayed-list? (conj :delayed-list)
+                                       captured (conj captured))
+                     :input-key input-key}
+                    (fn [_] (invoke-scope frame scope ctx))
+                    (cache-context frame input-key ctx)))))))
 
 
 (defn- required-on-entry
@@ -323,12 +324,12 @@
 (defn- callback-cells
   "Allocate a field cell only on its first lookup. Active callbacks run on
    their owning thread. Detached callers copy the retained cells explicitly."
-  [addresses inherited create]
+  [plans inherited create]
   (let [local (HashMap.)
         lookup (fn [address missing]
                  (or (HashMap/.get local address)
-                     (if (contains? addresses address)
-                       (let [cell (create address)]
+                     (if-let [plan (get plans address)]
+                       (let [cell (create address (nth plan 0) (nth plan 1))]
                          (HashMap/.put local address cell)
                          cell)
                        (get inherited address missing))))]
@@ -363,20 +364,21 @@
         supplied (if resolver-values (into supplied resolver-values) supplied)
         present (entry-presence layout supplied (:present inherited {}) (::entries parent))
         frozen (volatile! nil)
-        cell (fn [address]
-               (let [check (get validators address)]
-                 (if (and parent (< 1 (count (second address))) (contains? supplied address)
-                          (not (contains? input-sources address))
-                          (= :supplied (:op (get (:expressions ir) address))))
-                   (supplied-field (get supplied address) check)
-                   (let [read-value (fn []
-                                      (when parent (check-callback-lifetime! (:lifetime parent) scope))
-                                      (let [value (resolve-expression @frozen address ctx)]
-                                        (if check (check value) value)))]
-                     (input/field-cell read-value)))))
-        cells (if-let [addresses (and parent (::cell-addresses layout))]
-                (callback-cells addresses (:cells inherited) cell)
-                (into (:cells inherited {}) (map (fn [{:keys [address]}] [address (cell address)])) presence-program))
+        cell (fn [address expression check]
+               (if (and parent (< 1 (count (second address))) (contains? supplied address)
+                        (not (contains? input-sources address))
+                        (= :supplied (:op expression)))
+                 (supplied-field (get supplied address) check)
+                 (let [read-value (fn []
+                                    (when parent (check-callback-lifetime! (:lifetime parent) scope))
+                                    (let [value (resolve-expression @frozen address ctx expression)]
+                                      (if check (check value) value)))]
+                   (input/field-cell read-value))))
+        cells (if-let [plans (and parent (::cell-plans layout))]
+                (callback-cells plans (:cells inherited) cell)
+                (into (:cells inherited {}) (map (fn [{:keys [address]}]
+                                                   [address (cell address (get (:expressions ir) address) (get validators address))]))
+                      presence-program))
         frame (cond-> {:ir ir :validators validators :supplied (into (:supplied inherited {}) supplied)
                        :input-sources (into (:input-sources inherited {}) input-sources)
                        :present present :cells cells :scopes scopes :invocation-key (when parent (or (::callback-group parent) (Object.)))
@@ -484,19 +486,29 @@
             plan owners)))
 
 
+(defn with-callback-cells
+  "Index immutable expressions and validators once. Each callback invocation
+   still owns its lazy cells, supplied values and lifetime checks."
+  [plan validators]
+  (if (seq (:closures plan))
+    (update plan :frame-layouts
+            (fn [layouts]
+              (reduce-kv (fn [m scope layout]
+                           (if (= scope (:root-scope plan))
+                             m
+                             (assoc-in m [scope ::cell-plans]
+                                       (into {} (map (fn [{:keys [address]}]
+                                                       [address [(get (:expressions plan) address) (get validators address)]]))
+                                             (:presence-program layout)))))
+                         layouts layouts)))
+    plan))
+
+
 (defn with-ui-boundaries
   "Identify one-shot body readers and typed form outputs once per plan."
   [plan analysis]
   (cond-> (form-boundaries (tuple-keys plan analysis) analysis)
     (seq (:closures plan)) index-callback-arguments
-    (seq (:closures plan))
-    (update :frame-layouts
-            (fn [layouts]
-              (reduce-kv (fn [m scope layout]
-                           (if (= scope (:root-scope plan))
-                             m
-                             (assoc-in m [scope ::cell-addresses] (into #{} (map :address) (:presence-program layout)))))
-                         layouts layouts)))
     (some #(get-in % [:root-entry :request-body-reader?]) (vals (:scopes plan)))
     (assoc ::body-readers true)
     (= hiccup (get-in analysis [:scopes [] :signature :return]))

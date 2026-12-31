@@ -208,17 +208,18 @@
 (deftest inspector-shows-a-hidden-fn-as-its-signature
   (let [detail #(body-of :partial-inspector-detail :_partial-inspector-detail-handler "/partials/inspector-detail" %)
         overview #(body-of :partial-inspector-overview :_partial-inspector-overview-handler "/partials/inspector-overview" :web-server)
-        check-signatures (fn []
+        check-signatures (fn [return-text]
                            (is (str/includes? (detail :web-server) "attrs"))
                            (let [health (detail :health)]
                              (is (str/includes? health "No arguments"))
-                             (is (str/includes? health "[:list :any]"))
+                             (is (str/includes? health return-text))
                              (is (not (str/includes? health "/health")))))]
-    (check-signatures)
+    ;; Only viewers of the implementation may see the rule owner.
+    (check-signatures "computed by list&apos;s rule")
     (is (str/includes? (overview) "http-server"))
     (with-filter* (hide-where #(#{"web-server" "health"} (:name %)))
       (fn []
-        (check-signatures)
+        (check-signatures "[:list :any]")
         (is (not (str/includes? (overview) "http-server")) "no parent chips")))))
 
 

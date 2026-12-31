@@ -641,7 +641,9 @@
 
 (use-fixtures :once
   setup/ensure-build-hashes-fixture
-  (golden/fixture (ns-name *ns*) app-packages)
+  ;; A live branch request can overlap a router snapshot, type recovery
+  ;; and the previous commit's test autorun. Keep the normal write deadline.
+  (golden/fixture (ns-name *ns*) app-packages {:pool-size 4})
   with-application)
 
 

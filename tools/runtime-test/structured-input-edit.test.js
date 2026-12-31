@@ -177,7 +177,7 @@ async function run() {
   const ctx = vm.createContext({
     API: {api_structured_input_preview: '/preview', api_structured_input_apply: '/apply'},
     dereferenceType: type => type,
-    document: {createElement: element},
+    document: {createElement: element, createTextNode: text => ({textContent: text})},
     closeInlineEdit() {},
     openFnPicker: config => { picker = config; },
     openInlineEditPopover: config => { popover = config; },
@@ -236,6 +236,13 @@ async function run() {
   popover.makeControl(host);
   buttons.get('Choose function')();
   assert.equal(picker.waitForCompatibility, true, 'show the incompatible runtime before binding');
+  const constrained = ['refine', 'text', ['matches', '^a']];
+  for (const type of [constrained, ['union', 'null', constrained]]) {
+    ctx.openStructuredInputPopover({isConnected: true}, target, 'bind', {path: field.path, type});
+    popover.makeControl(host);
+    buttons.get('Choose function')();
+    assert.equal(picker.waitForCompatibility, true, 'explain incompatible refined values before binding');
+  }
   ctx.openStructuredInputPopover({isConnected: true}, target, 'bind', {path: field.path, type: field.type});
   popover.makeControl(host);
   buttons.get('Choose function')();

@@ -522,10 +522,11 @@ function openStructuredInputPopover(anchorEl, target, action, field, draft = {})
             expectedType,
             candidateType: field.candidateType,
             displayType: field.displayType,
-            // Concrete callback profiles have a definitive checker verdict
-            // and an actionable mismatch. Scoped preview still gates writes.
-            waitForCompatibility: Array.isArray(expectedType) && expectedType[0] === 'fn'
-              && Array.isArray(expectedType[4]) && expectedType[4][0] !== 'execution-var',
+            // Explain concrete constraints before replacing the draft. Generic
+            // variables still need the caller's scoped preview to decide.
+            waitForCompatibility: (!field.candidateType && refinement?.[0] === 'refine')
+              || (Array.isArray(expectedType) && expectedType[0] === 'fn'
+                && Array.isArray(expectedType[4]) && expectedType[4][0] !== 'execution-var'),
             onPick(fn, candidate) {
               const picked = fn?.id ? {id: fn.id, name: candidate?.qualified || fn.name} : ref;
               reopen({text: literal, ref: picked, nullValue: previousNull, scalarDraft: previousScalar, format: previousFormat});

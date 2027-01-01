@@ -6,20 +6,12 @@ const assert = require('node:assert/strict');
 const {readInput, writeInput} = require('./structured-input-helpers');
 const {randomUUID} = require('node:crypto');
 const {chromium} = require('playwright');
-const {newContext, api, BASE, waitFor, waitForServerHealthy} = require('./edit-test-helpers');
+const {newContext, api, nodeApi, BASE, waitFor, waitForServerHealthy} = require('./edit-test-helpers');
 const {undoConfiguration} = require('./configuration-undo-test-helpers');
 const {storedRootPlan} = require('./root-plan-test-helpers');
 const branchName = 'root-binding-' + randomUUID();
 const branchApi = (method, path, body) => api(null, method, path, body, {'X-Graphden-Branch': branchName});
 const mainHeaders = {'X-Graphden-Branch': 'main'};
-async function valueReference(page, owner, headers) {
-  const {occupied} = await readInput(page, owner, headers);
-  const fields = occupied.filter(row => row.path.length === 1 && row.path[0] === 'value');
-  assert.equal(fields.length, 1, 'one exact value field');
-  const [field] = fields;
-  assert(field['binding-id'] && field['version-id'] && field['edit-ref']?.id, 'versioned reference is readable');
-  return {id: field['binding-id'], version: field['version-id'], target: field['edit-ref'].id};
-}
 const subtree = (call, id) => call('GET', '/api/graph/entities?scope=subtree&root-id=' + encodeURIComponent(id));
 const argument = (fn, name) => fn.args.find(arg => arg.name === name)?.expr;
 const keyOf = fn => argument(fn, 'key')?.value?.[2];
@@ -38,18 +30,14 @@ function successful(result, action) {
   assert(result.ok !== false && (!result.status || result.status < 400), action + ': ' + JSON.stringify(result));
   return result;
 }
-async function checkedRoot(page) {
+async function rootPlan(fetchPlan) {
   // Fail closed on checker/source/ACL denials. Only pending recheck 409 or
   // the exact retryable policy envelope permits a fresh no-store GET; a
   // refused plan is never used and the original 60-second bound stays fixed.
   let plan;
   const deadline = Date.now() + 60000;
   const ready = await waitFor(async () => {
-    const checked = storedRootPlan(await page.evaluate(async () => {
-      const response = await authFetch(API.api_ui_root_plan, {cache: 'no-store'});
-      const body = await response.json().catch(() => null);
-      return {status: response.status, ok: response.ok, body};
-    }));
+    const checked = storedRootPlan(await fetchPlan());
     if (checked.pending) {
       const delay = Math.min(checked.delayMs, Math.max(0, deadline - Date.now()));
       if (delay) await new Promise(resolve => setTimeout(resolve, delay));
@@ -60,31 +48,29 @@ async function checkedRoot(page) {
     return true;
   }, 60000);
   assert(ready, 'stored root type recheck completed within 60 seconds');
+  return plan;
+}
+async function shippedMenu() {
+  const plan = await rootPlan(async () => {
+    const response = await nodeApi('GET', '/api/ui/root/plan', undefined, {...mainHeaders, 'Cache-Control': 'no-store'});
+    return {status: response.status, ok: response.ok, body: await response.json()};
+  });
+  const menu = menuView(plan);
+  const input = await readInput(null, menu.owner, mainHeaders);
+  assert.equal(input.occupied, undefined, 'package fields expose no edit receipts');
+  const fields = input['bound-fields'].filter(row => row.path.length === 1 && row.path[0] === 'value');
+  assert.equal(fields.length, 1, 'one read-only value field');
+  return {menu, fields, source: plan.functions.find(fn => fn.id === menu.owner)};
+}
+async function checkedRoot(page) {
+  const plan = await rootPlan(() => page.evaluate(async () => {
+      const response = await authFetch(API.api_ui_root_plan, {cache: 'no-store'});
+      const body = await response.json().catch(() => null);
+      return {status: response.status, ok: response.ok, body};
+    }));
   await page.evaluate(() => gdEditorRoot.reload());
   await page.waitForFunction(() => gdShellMenuGraph.ready && !!gdEditorRoot.componentNow('account-menu'));
   return plan;
-}
-async function viewTree(page, label) {
-  return page.evaluate(label => {
-    const g = GraphdenBrowser;
-    const runtime = gdEditorRoot.componentNow('account-menu');
-    const m = object => new Map(Object.entries(object).map(([key, value]) => [g.keyword(key), value]));
-    const output = runtime.run('view', {state: runtime.run('initial', {}),
-      theme: m({accent: '#336699', 'canvas-background': '#ffffff'}), server: m({phase: 'idle', label: '', 'branch-name': ''})});
-    const tree = g.encode(output.get(g.keyword('common-tree')));
-    let matches = 0;
-    function replaceLabel(item) {
-      if (item[0] === 'vector') return ['vector', item[1].map(replaceLabel)];
-      if (item[0] === 'string' && item[1] === label) {
-        matches++;
-        return ['string', 'Persisted root settings'];
-      }
-      return item;
-    }
-    const updated = replaceLabel(tree);
-    if (matches !== 1) throw new Error('Expected one settings label in the actual menu');
-    return updated;
-  }, label);
 }
 (async () => {
   await waitForServerHealthy();
@@ -92,15 +78,23 @@ async function viewTree(page, label) {
   const errors = [], custom = [];
   page.on('pageerror', error => errors.push(error.message));
   page.on('dialog', dialog => dialog.accept());
-  let branch, copy, activation, setup, mainBinding, shippedOwner;
+  let branch, copy, activation, setup, mainBinding;
   const createFn = async (parent, namespace, suffix, extra = {}) => {
     const name = 'root-' + suffix + '-' + randomUUID();
-    successful(await branchApi('POST', '/api/entities/fn', new URLSearchParams({name,
-      'parent-ids': parent, 'namespace-id': namespace, ...extra}).toString()), 'create user graph');
-    const found = await branchApi('GET', '/api/graph/entities?scope=search&q=' + encodeURIComponent(name));
-    const row = found.fns.find(row => row.name === name && row['namespace-id'] === namespace);
-    assert(row?.id, 'exact user graph identity is readable');
-    custom.push({id: row.id, name: row.name, 'namespace-id': namespace});
+    const response = await nodeApi('POST', '/api/entities/fn', new URLSearchParams({name,
+      'parent-ids': parent, 'namespace-id': namespace}).toString(), {'X-Graphden-Branch': branchName});
+    await response.text();
+    assert(response.ok, 'create user graph HTTP ' + response.status);
+    const id = response.headers.get('X-Graphden-Created-Id');
+    assert(id, 'user graph creation confirms the identity');
+    custom.push({id, name, 'namespace-id': namespace});
+    if (Object.keys(extra).length) {
+      successful(await branchApi('PUT', '/api/entities/fn/' + id, new URLSearchParams(extra).toString()),
+        'configure user callback');
+    }
+    const row = (await subtree(branchApi, id)).fns.find(fn => fn.id === id);
+    assert.equal(row?.name, name);
+    assert.equal(row['namespace-id'], namespace);
     return row;
   };
   const headers = {'X-Graphden-Branch': branchName};
@@ -119,14 +113,11 @@ async function viewTree(page, label) {
     await page.waitForFunction(() => window.gdPrefsReady && window.gdPrefOwner && window.gdEditorRoot?.componentNow('account-menu'), null, {timeout: 120000});
     const originalPlan = await checkedRoot(page);
     const shipped = menuView(originalPlan);
-    shippedOwner = shipped.owner;
-    mainBinding = await valueReference(page, shippedOwner, mainHeaders);
-    assert.equal(mainBinding.target, shipped.target, 'shipped reference agrees with the exported closure');
+    mainBinding = await shippedMenu();
+    assert.deepEqual(mainBinding.menu, shipped, 'branch starts with the shipped main closure');
     await page.locator('#auth-lock-btn').click();
     const originalLabel = await page.locator('[role="menuitem"][data-action="settings"]').innerText();
     await page.keyboard.press('Escape');
-    const replacementTree = await viewTree(page, originalLabel);
-
     setup = successful(await branchApi('POST', '/api/ui/configuration/prepare', {home: true}), 'prepare explicit personal home');
     const owner = await page.evaluate(() => gdPrefOwner);
     copy = successful(await branchApi('POST', '/api/ui/components/create/preview',
@@ -138,16 +129,20 @@ async function viewTree(page, label) {
     const graph = await subtree(branchApi, view);
     const parent = graph.fns.find(row => row.id === view);
     assert(copy.manifest.functions.some(row => row.id === view), 'view is owned by the exact personal-copy receipt');
-    const callbackA = await createFn(view, parent['namespace-id'], 'original-view', {'lambda-params': '[]'});
-    // Derive the new view from the live output, retaining the rest of the record
-    // and its dynamic dependencies. The literal keeps keyword and map identities.
-    const assoc = originalPlan.primitives.find(primitive => primitive.op === 'assoc');
-    assert(assoc, 'generic map update is available');
-    const callbackB = await createFn(assoc.id, parent['namespace-id'], 'changed-view', {'lambda-params': '[]'});
-    const source = await bind(callbackB.id, 'map', {'ref-fn-id': view});
-    assert.equal(source['edit-ref']?.id, view);
-    await bind(callbackB.id, 'key', {'value-format': 'tagged', value: ['keyword', null, 'common-tree']});
-    await bind(callbackB.id, 'value', {'value-format': 'tagged', value: replacementTree});
+    const pass = originalPlan.primitives.find(primitive => primitive.op === 'const');
+    assert(pass, 'generic pass-through is available');
+    const settings = copy.manifest.functions.find(row => row.name === 'settings-row');
+    assert(settings && graph.fns.some(row => row.id === settings.id), 'the personal menu owns its settings row');
+    const input = await readInput(page, settings.id, headers);
+    const children = input.occupied.filter(field => field.path.length === 1 && field.path[0] === 'children');
+    assert.equal(children.length, 1, 'one settings child list');
+    const [label] = children;
+    assert(label['binding-id'] && label['version-id'], 'the child list has a precise version');
+    const callbackA = await createFn(pass.id, parent['namespace-id'], 'original-label', {'lambda-params': '[]'});
+    const callbackB = await createFn(pass.id, parent['namespace-id'], 'changed-label', {'lambda-params': '[]'});
+    const labelList = text => ({'value-format': 'tagged', value: ['vector', [['string', text]]]});
+    await bind(callbackA.id, 'value', labelList(originalLabel));
+    await bind(callbackB.id, 'value', labelList('Persisted root settings'));
     const call = originalPlan.primitives.find(primitive => primitive.op === 'call');
     assert(call, 'generic call ABI is present');
     const wrapper = await createFn(call.id, parent['namespace-id'], 'view-call');
@@ -165,15 +160,8 @@ async function viewTree(page, label) {
     console.log('Stored user HOF fixture: ' + JSON.stringify({wrapper: wrapper.id, callbacks,
       arg: {path: arg.path, 'value-present': Object.hasOwn(arg, 'edit-value'),
         'ref-fn-id': arg['edit-ref']?.id ?? null, 'value-is-null': arg['edit-value'] === null}}));
-    const usages = successful(await branchApi('POST', '/api/fns/usages', {'fn-id': view}), 'read view callers');
-    assert.equal(usages['truncated?'], false);
-    const owned = new Set(copy.manifest.functions.map(row => row.id));
-    const callers = [...new Set(usages.usages.map(row => row['fn-id']).filter(id => owned.has(id)))];
-    assert.equal(callers.length, 1, 'one view identity owned by the personal copy');
-    const terminal = await valueReference(page, callers[0], headers);
-    assert.equal(terminal.target, view);
     await writeInput(page, {
-      action: 'edit', 'fn-id': callers[0], 'binding-id': terminal.id, 'ref-fn-id': wrapper.id,
+      action: 'edit', 'fn-id': settings.id, 'binding-id': label['binding-id'], 'ref-fn-id': wrapper.id,
     }, headers);
     await page.evaluate(() => gdCaptureUIConfiguration(new AbortController().signal));
     const state = await page.evaluate(() => gdUIConfigurationState());
@@ -186,12 +174,10 @@ async function viewTree(page, label) {
     await page.evaluate(async () => { await loadGraphData(); gdRefreshUIConfiguration(); });
     const before = await checkedRoot(page);
     const rootGraph = await subtree(branchApi, before.entries.root);
-    const [derivedView] = rootGraph.fns.filter(fn => fn['parent-ids']?.includes(wrapper.id));
-    assert(derivedView && rootGraph.fns.some(fn => fn.id === wrapper.id),
-      'selected ordinary user graph is an ancestor of the migrated view');
-    const effectiveView = before.functions.find(fn => fn.id === derivedView.id);
-    assert(effectiveView, 'exporter includes the migrated view derived from the selected wrapper');
-    assert.equal(argument(effectiveView, 'func').fn, callbackA.id);
+    assert(rootGraph.fns.some(fn => fn.id === wrapper.id), 'selected root reaches the user graph');
+    const exported = before.functions.find(fn => fn.id === wrapper.id);
+    assert(exported, 'exporter includes the selected wrapper');
+    assert.equal(argument(exported, 'func').fn, callbackA.id);
 
     await writeInput(page, {
       action: 'edit', 'fn-id': wrapper.id, 'binding-id': hof['binding-id'], 'ref-fn-id': callbackB.id,
@@ -199,7 +185,7 @@ async function viewTree(page, label) {
     const stored = await readInput(page, wrapper.id, headers);
     assert.equal(stored.occupied.find(row => row['binding-id'] === hof['binding-id'])?.['edit-ref']?.id, callbackB.id);
     const changed = await checkedRoot(page);
-    assert.equal(argument(changed.functions.find(fn => fn.id === derivedView.id), 'func').fn, callbackB.id,
+    assert.equal(argument(changed.functions.find(fn => fn.id === wrapper.id), 'func').fn, callbackB.id,
       'actual checker/export returns the persisted HOF replacement');
     await page.locator('#auth-lock-btn').click();
     await page.getByRole('menuitem', {name: 'Persisted root settings', exact: true}).waitFor();
@@ -212,13 +198,16 @@ async function viewTree(page, label) {
     await page.getByRole('menuitem', {name: originalLabel, exact: true}).waitFor();
     await page.keyboard.press('Escape');
     assert.deepEqual(errors, []);
+  } catch (error) {
+    console.error('Root binding check failed:', error.message);
+    throw error;
   } finally {
     try {
       if (activation) assert.equal((await undoConfiguration(page, activation)).ok, true, 'exact activation receipt restores prior selection');
       await page.close();
       if (mainBinding) {
-        assert.deepEqual(await valueReference(null, shippedOwner, mainHeaders), mainBinding,
-          'shipped main reference and version were never changed');
+        assert.deepEqual(await shippedMenu(), mainBinding,
+          'shipped main closure, declaration and source stayed unchanged');
       }
       const functions = [...(copy?.manifest.functions || []), ...custom];
       if (functions.length) {

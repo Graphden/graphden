@@ -39,9 +39,10 @@ async function readInput(page, fnId, headers = {}) {
 
 // These probes live in the root namespace. Resolve the created identity
 // there so the search result cap cannot hide a new child.
-async function withInputChild(page, parentId, run) {
+async function withInputChild(page, parent, run) {
+  const parents = Array.isArray(parent) ? parent : [parent];
   const name = 'input-probe-' + require('node:crypto').randomUUID();
-  const created = await nodeApi('POST', '/api/entities/fn', new URLSearchParams({'parent-ids': parentId, name}).toString());
+  const created = await nodeApi('POST', '/api/entities/fn', new URLSearchParams({'parent-ids': parents.join(','), name}).toString());
   await created.text();
   assert.ok(created.ok, 'create input probe');
   const root = await api(page, 'GET', '/api/graph/entities?scope=namespace');
@@ -49,8 +50,8 @@ async function withInputChild(page, parentId, run) {
   assert.equal(matches.length, 1, 'unique probe identity');
   const owner = matches[0].id;
   try {
-    assert.deepEqual(matches[0]['parent-ids'], [parentId]);
-    return await run(owner);
+    assert.deepEqual(matches[0]['parent-ids'], parents);
+    return await run(owner, matches[0]);
   } finally {
     const deleted = await nodeApi('DELETE', '/api/entities/fn/' + owner);
     await deleted.text();

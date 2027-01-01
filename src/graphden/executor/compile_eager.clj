@@ -804,12 +804,10 @@
    specialization, never a public record view. Checked use effects determine
    freshness and eviction policy for each use of the target when available.
    This is not an authorization or execute entry point."
-  [{:keys [target-id specialization input-key name invocation-local-memo? effects]} child ctx]
-  (if invocation-local-memo?
-    (traced-call target-id name #(child ctx))
-    (call-with-cache target-id nil name
-                     (fn [_ ctx] (child ctx))
-                     {::canonical-input [specialization input-key]} ctx effects)))
+  [{:keys [target-id specialization input-key name effects]} child ctx]
+  (call-with-cache target-id nil name
+                   (fn [_ ctx] (child ctx))
+                   {::canonical-input [specialization input-key]} ctx effects))
 
 
 (defn- has-impl?

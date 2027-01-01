@@ -22,22 +22,23 @@
 
 
 (defn- native-arguments
-  [frame scope paths addresses]
+  [frame scope paths plans]
   ;; The outer plain map is essential: defbase resolves each OUTER thunk
   ;; once. Passing a record view here would double-force Atom/Delay/thunk
   ;; values produced by a reference. Nested record values remain opaque.
   (let [{:keys [present cells ir]} frame
         closures (:closures ir)]
-    (reduce-kv (fn [args name path]
-                 (let [address (if addresses (get addresses name) [scope path])]
+    (reduce-kv (fn [args name entry]
+                 (let [address (if plans (nth entry 0) [scope entry])]
                    (if (get present address)
-                     (let [cell (get cells address)]
+                     (let [cell (get cells address)
+                           worker? (if plans (nth entry 1) (:worker-inputs (get closures address)))]
                        ;; Construct a worker callable here. Captures stay lazy.
-                       (assoc args name (if (:worker-inputs (get closures address))
+                       (assoc args name (if worker?
                                           @cell
                                           (input/field-thunk cell))))
                      args)))
-               {} paths)))
+               {} (or plans paths))))
 
 
 (declare ^:private realize-form!)
@@ -56,7 +57,7 @@
                                (let [address [scope path]]
                                  [name (delay (when (get (:present frame) address)
                                                 @(get (:cells frame) address)))]))) argument-paths)
-               (native-arguments frame scope argument-paths (::addresses descriptor)))
+               (native-arguments frame scope argument-paths (::argument-plans descriptor)))
         captured (get (::raw-ring/captured-keys (:ir frame)) scope)
         args (if (and captured (contains? (:supplied frame) captured)) (dissoc args :secondary) args)
         fallback (get (::raw-ring/captured-fallbacks (:ir frame)) scope)
@@ -118,15 +119,18 @@
   [{:keys [fix-step? raw-ring-method? call-sites]} supplied]
   (let [state (when fix-step?
                 (into #{} (keep #(when (= :input (:name %)) (:address %))) call-sites))
-        opaque (filter (fn [[address value]]
-                         (or (contains? state address) (fn? value) (instance? Exception value)
-                             (instance? MapEntry value)
-                             ;; Ring adds opaque routing and channel objects to the request.
-                             (and raw-ring-method? (= 1 (count (second address)))
-                                  (map? value) (keyword? (:request-method value))
-                                  (string? (:uri value)) (map? (:headers value)))))
-                       supplied)]
-    (when-let [entries (seq opaque)]
+        opaque (reduce-kv
+                 (fn [entries address value]
+                   (if (or (contains? state address) (fn? value) (instance? Exception value)
+                           (instance? MapEntry value)
+                           ;; Ring adds opaque routing and channel objects to the request.
+                           (and raw-ring-method? (= 1 (count (second address)))
+                                (map? value) (keyword? (:request-method value))
+                                (string? (:uri value)) (map? (:headers value))))
+                     (conj entries [address value])
+                     entries))
+                 nil supplied)]
+    (when opaque
       (let [cells (IdentityHashMap.)]
         (into {}
               (map (fn [[address value]]
@@ -135,7 +139,7 @@
                                       (IdentityHashMap/.put cells value cell)
                                       cell))]
                        [address cell])))
-              entries)))))
+              opaque)))))
 
 
 (defn- worker-parent
@@ -263,18 +267,23 @@
     :invoke (let [{:keys [scope target-id resolver-call?]} expression
                   {:keys [base-fn-id argument-paths name delayed-list? effects]} (get (:scopes (:ir frame)) scope)
                   shared-key (when (contains? (::memo/constant-reads (:ir frame)) scope)
-                               (:constant-read-key frame))
-                  local-memo? (and (:invocation-local-memo? frame) (nil? shared-key))
-                  clocks (get (::memo/time-inputs (:ir frame)) scope)
-                  captured (when (and clocks (every? (:cells frame) clocks)) (mapv (:cells frame) clocks))]
+                               (:constant-read-key frame))]
               (executor/check-cancel!)
-              (if resolver-call?
-                ;; The stored-value callable runs once in its binding cell.
-                ;; Independent resolver bindings must run their own effects.
+              (cond
+                resolver-call?
+                ;; Each independent resolver must run its own effects.
                 (invoke-scope frame scope ctx)
-                (let [input-key (or shared-key (when-not local-memo? (memo/invocation-input-key frame scope)))]
+
+                (and (:invocation-local-memo? frame) (nil? shared-key))
+                ;; The cell already memoizes this call. No shared key is consumed.
+                (eager/traced-call target-id name #(invoke-scope frame scope ctx))
+
+                :else
+                (let [clocks (get (::memo/time-inputs (:ir frame)) scope)
+                      captured (when (and clocks (every? (:cells frame) clocks)) (mapv (:cells frame) clocks))
+                      input-key (or shared-key (memo/invocation-input-key frame scope))]
                   (eager/invoke-compiled
-                    {:target-id target-id :name name :invocation-local-memo? local-memo?
+                    {:target-id target-id :name name
                      :effects (cond-> effects captured (disj :time))
                      :specialization (cond-> [base-fn-id argument-paths]
                                        delayed-list? (conj :delayed-list)
@@ -471,17 +480,18 @@
 
 
 (defn- index-callback-arguments
-  "Reuse the expression keys when invoking the same scopes for many items."
-  [{:keys [frame-layouts root-scope expressions] :as plan}]
+  "Reuse each argument address and worker delivery mode across callback items."
+  [{:keys [frame-layouts root-scope expressions closures] :as plan}]
   (let [owners (into #{} (mapcat :scopes) (vals (dissoc frame-layouts root-scope)))]
     (reduce (fn [m owner]
               (let [arguments (get-in m [:scopes owner :argument-paths])]
                 (if (seq arguments)
-                  (assoc-in m [:scopes owner ::addresses]
+                  (assoc-in m [:scopes owner ::argument-plans]
                             (update-vals arguments
                                          (fn [path]
                                            (let [address [owner path]]
-                                             (if-let [entry (find expressions address)] (key entry) address)))))
+                                             [(if-let [entry (find expressions address)] (key entry) address)
+                                              (boolean (:worker-inputs (get closures address)))]))))
                   m)))
             plan owners)))
 

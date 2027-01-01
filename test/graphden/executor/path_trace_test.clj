@@ -32,7 +32,8 @@
     [clojure.test :refer [deftest is testing]]
     [graphden.executor.compile-eager :as ce]
     [graphden.executor.compile-runtime :as cr]
-    [graphden.executor.registry.core :as registry]))
+    [graphden.executor.registry.core :as registry]
+    [graphden.input.frame :as frame]))
 
 
 (def ^:private call-with-cache #'ce/call-with-cache)
@@ -85,7 +86,10 @@
     (with-classes {}
       (binding [cr/*path-trace* trace ce/*traced-fn-ids* (atom #{fn-id})]
         (is (= 1 (call shared)))
-        (is (= 2 (call (assoc shared :invocation-local-memo? true))))
+        (is (= 2 (#'frame/resolve-expression
+                  {:invocation-local-memo? true
+                   :ir {:scopes {:local {:impl (fn [_ _] (swap! result inc)) :argument-paths {}}}}}
+                  nil ctx {:op :invoke :scope :local :target-id fn-id})))
         (is (= 1 (call shared)))
         (is (= 3 (call (assoc shared :effects #{:time}))))
         (is (= 1 (call shared)))

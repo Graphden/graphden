@@ -851,3 +851,26 @@
     (is (identical? ctx (context (Object.))))
     (is (identical? ctx (context nil)))
     (is (identical? ctx (#'frames/cache-context {:invocation-key token} [token {}] ctx)))))
+
+
+(deftest indexed-callback-arguments-force-only-worker-callables
+  (let [worker [:inner [:work]]
+        lazy-arg [:inner [:value]]
+        callable (fn [x] x)
+        plan {:root-scope :outer
+              :frame-layouts {:inner {:scopes [:inner]}}
+              :scopes {:inner {:argument-paths {:work [:work] :value [:value] :absent [:other]}
+                               :impl (fn [args _] args)}}
+              :closures {worker {:worker-inputs {}}}
+              :expressions {worker {} lazy-arg {}}}]
+    (doseq [ir [plan (#'frames/index-callback-arguments plan)]]
+      (let [reads (atom 0)
+            args (frames/invoke-scope {:ir ir
+                                       :present {worker true lazy-arg true}
+                                       :cells {worker (input/value-cell callable)
+                                               lazy-arg (input/field-cell #(swap! reads inc))}}
+                                      :inner {})]
+        (is (identical? callable (:work args)))
+        (is (not (contains? args :absent)))
+        (is (zero? @reads))
+        (is (= 1 (runtime/resolve-arg args :value) (runtime/resolve-arg args :value)))))))

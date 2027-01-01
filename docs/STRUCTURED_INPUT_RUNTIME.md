@@ -122,13 +122,13 @@ ABI. The frozen root entry's argument names must match the ABI paths.
 `:compile-time-value?` and nonempty `:lazy-seq-args` require separate lowering
 and are explicitly rejected. `compile-named` marks its closure as accepting the
 original named input. The ordinary `compile-runtime/execute` entry point
-passes that map to the checked surface router. In a separate fixture with
-unconverted rows, the executor translates names to slot IDs. Both paths
-share authorization, effect and cancellation guards. A real package test runs the shipped
-`web.crud/_parse-fn-form-pid-trim-item` through both compilers with the
-`:item` alias. Dependencies enter the existing `call-with-cache`
-through `compile-eager/invoke-compiled`, preserving its tracing, always-fresh
-policy and target-ID-based effect eviction. There is no second execute driver.
+passes that map to the checked surface router. Authorization, effect and cancellation guards still apply.
+Dependencies that use the shared cache enter `call-with-cache` through
+`compile-eager/invoke-compiled`, preserving tracing, always-fresh policy and
+target-ID-based effect eviction. For a callback whose checked plan delegates
+memoization to its own field cells, a fresh dependency call goes directly
+through `compile-eager/traced-call`. It skips building the unused cache key.
+Constant reads shared across invocations still use the shared cache.
 As with the existing executor, the compiled registry and active rich-type
 registry must refer to the same snapshot. Tests bind an isolated rich-type
 registry for trace policy; compilation never publishes it globally. Missing

@@ -41,6 +41,7 @@ async function installLesson(page) {
       const text = document.createElement('span'); text.textContent = label; el.appendChild(text);
       return {update({label}) { text.textContent = label; }};
     };
+    window.gdCanvasValuesGraph = {...passive, mount: window.gdMountTypeStructureBody};
     window.gdAppendTypeControlMark = (host, label) => {
       const mark = document.createElement('span'); mark.className = 'canvas-type-structure-control-mark';
       mark.setAttribute('aria-hidden', 'true'); mark.textContent = label; host.appendChild(mark); return mark;

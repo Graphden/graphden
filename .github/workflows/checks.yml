@@ -86,7 +86,7 @@ jobs:
 
       - uses: DeLaGuardo/setup-clojure@13.8.0
         with:
-          cli: '1.12.8.1691'
+          cli: '1.12.8.1698'
           bb: '1.13.226'
 
       - uses: actions/cache@v6
@@ -130,7 +130,7 @@ jobs:
 
       - uses: DeLaGuardo/setup-clojure@13.8.0
         with:
-          cli: '1.12.8.1691'
+          cli: '1.12.8.1698'
           bb: '1.13.226'
 
       - uses: actions/cache@v6
@@ -193,7 +193,7 @@ jobs:
 
       - uses: DeLaGuardo/setup-clojure@13.8.0
         with:
-          cli: '1.12.8.1691'
+          cli: '1.12.8.1698'
           bb: '1.13.226'
 
       - uses: actions/cache@v6
@@ -278,7 +278,7 @@ jobs:
 
       - uses: DeLaGuardo/setup-clojure@13.8.0
         with:
-          cli: '1.12.8.1691'
+          cli: '1.12.8.1698'
           bb: '1.13.226'
 
       - uses: actions/cache@v6
@@ -322,7 +322,7 @@ jobs:
 
       - uses: DeLaGuardo/setup-clojure@13.8.0
         with:
-          cli: '1.12.8.1691'
+          cli: '1.12.8.1698'
           bb: '1.13.226'
 
       - uses: actions/cache@v6
@@ -374,7 +374,7 @@ jobs:
 
       - uses: DeLaGuardo/setup-clojure@13.8.0
         with:
-          cli: '1.12.8.1691'
+          cli: '1.12.8.1698'
           bb: '1.13.226'
 
       - uses: actions/cache@v6
@@ -416,7 +416,7 @@ jobs:
 
       - uses: DeLaGuardo/setup-clojure@13.8.0
         with:
-          cli: '1.12.8.1691'
+          cli: '1.12.8.1698'
           bb: '1.13.226'
 
       - uses: actions/cache@v6
@@ -493,7 +493,7 @@ jobs:
 
       - uses: DeLaGuardo/setup-clojure@13.8.0
         with:
-          cli: '1.12.8.1691'
+          cli: '1.12.8.1698'
           bb: '1.13.226'
 
       - uses: actions/cache@v6

@@ -491,6 +491,7 @@
       ;;   `:registry-rebuild-inflight` — CAS guard so one background revalidate
       ;;     runs per ctx, however many requests observe the stale flag.
       (assoc :prepared-ring (atom nil)
+             :input-display {:storage storage :entries (atom nil)}
              :invalidation-count (atom 0)
              :full-clear-count (atom 0)
              :registry-stale? (atom false)

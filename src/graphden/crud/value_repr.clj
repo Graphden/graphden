@@ -125,7 +125,7 @@
    refinements before any pure sanitized execution. Equal previews share the
    same budget entry, including failed evaluations."
   [ctx elements graph select-repr]
-  (let [rows (value-form/registry-pairs ctx "_value-inline-repr-registry")
+  (let [rows (delay (value-form/registry-pairs ctx "_value-inline-repr-registry"))
         lookups {:fn-map (into {} (map (juxt :id identity)) (:fns graph))
                  :slot-map (into {} (map (juxt :id identity)) (:slots graph))
                  :binding-by-fn-slot (into {} (map (fn [b] [[(:fn-id b) (:slot-id b)] b]))
@@ -141,7 +141,7 @@
                   target (when (valid-literal? t value)
                            (if (contains? @targets t)
                              (get @targets t)
-                             (let [selected (select-repr {:registry rows :type-expr t})]
+                             (let [selected (select-repr {:registry @rows :type-expr t})]
                                (swap! targets assoc t selected)
                                selected)))
                   k [(:id info) value]

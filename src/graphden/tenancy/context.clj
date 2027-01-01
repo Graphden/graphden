@@ -325,6 +325,15 @@
       current)))
 
 
+(defn unrestricted-source-generation
+  "Identity of the current addon-free source policy. No generation is
+   reusable once an authorization policy is installed."
+  []
+  (let [policies @(seams-atom)]
+    (when-not (or (:browser-source-policy-fn policies) (:org-cap-installed? policies))
+      (get-in policies [:unscoped-source-replay-policy :generation]))))
+
+
 (defn browser-source-policy
   "A request/snapshot-local source-disclosure guard. An active tenancy addon
    without this policy fails closed; addon-less installations permit source."

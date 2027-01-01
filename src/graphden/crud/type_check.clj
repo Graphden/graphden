@@ -690,28 +690,41 @@
    (reconstruct-fn-def* storage fn-id namespace-paths input-source)))
 
 
+(defn- record-row-signature!
+  [{snapshot :storage :keys [base-fns]} id namespace-paths {:keys [name parent-ids input-type-fn-id]}]
+  (when (and name input-type-fn-id (seq parent-ids))
+    (let [frozen (input-view/collect snapshot id (tc/browser-source-policy snapshot))
+          owner (get-in frozen [:fns id])
+          trusted (implementations/boot-native-roots base-fns frozen)
+          {:keys [analysis]} (input-compile/analyze-stored frozen id trusted)
+          {:keys [return effects] :as signature} (get-in analysis [:scopes [] :signature])
+          fields (get-in analysis [:public-input :root :fields])
+          paths (or namespace-paths (delay (ns-path/path-map (sp/query-entities snapshot :ns {}))))]
+      (when-not (and (= :checked (:status analysis)) return (set? effects) (vector? fields))
+        (throw (ex-info "Incomplete structured signature" {:type :types/check-failed})))
+      (registry-core/record-rich-types-raw!
+        id (keyword name)
+        (cond-> (assoc (select-keys signature [:return :effects :execution :call-time-effects])
+                       :args (into {} (map (juxt :name :type)) fields))
+          (:namespace-id owner) (assoc :namespace (get @paths (:namespace-id owner)))
+          (:branch-local? owner) (assoc :branch-local? true)))
+      true)))
+
+
 (defn record-input-signature!
   "Recover an authored function from the same authorized input graph as Run.
    An open template can have a checked signature before it is runnable."
-  [{snapshot :storage :keys [base-fns]} id namespace-paths]
-  (let [{:keys [name parent-ids input-type-fn-id]} (sp/read-entity snapshot :fn id)]
-    (when (and name input-type-fn-id (seq parent-ids))
-      (let [frozen (input-view/collect snapshot id (tc/browser-source-policy snapshot))
-            owner (get-in frozen [:fns id])
-            trusted (implementations/boot-native-roots base-fns frozen)
-            {:keys [analysis]} (input-compile/analyze-stored frozen id trusted)
-            {:keys [return effects] :as signature} (get-in analysis [:scopes [] :signature])
-            fields (get-in analysis [:public-input :root :fields])
-            paths (or namespace-paths (delay (ns-path/path-map (sp/query-entities snapshot :ns {}))))]
-        (when-not (and (= :checked (:status analysis)) return (set? effects) (vector? fields))
-          (throw (ex-info "Incomplete structured signature" {:type :types/check-failed})))
-        (registry-core/record-rich-types-raw!
-          id (keyword name)
-          (cond-> (assoc (select-keys signature [:return :effects :execution :call-time-effects])
-                         :args (into {} (map (juxt :name :type)) fields))
-            (:namespace-id owner) (assoc :namespace (get @paths (:namespace-id owner)))
-            (:branch-local? owner) (assoc :branch-local? true)))
-        true))))
+  [ctx id namespace-paths]
+  (record-row-signature! ctx id namespace-paths (reconstruction-read (:storage ctx) :one :fn id)))
+
+
+(defn- check-written-input!
+  "A parentless row has no composition to check. Avoid reading it again
+   through reconstruct-fn-def just to discover the same empty lineage."
+  [ctx storage id]
+  (let [row (reconstruction-read storage :one :fn id)]
+    (or (empty? (:parent-ids row))
+        (record-row-signature! (assoc ctx :storage storage) id nil row))))
 
 
 (defn secret-diagnostic?
@@ -878,7 +891,7 @@
     (let [warning-count
           (reduce (fn [n id]
                     (try
-                      (if (type-check-fn-after-mutation! storage id {:record-structured! #(record-input-signature! (assoc ctx :storage storage) % nil)})
+                      (if (type-check-fn-after-mutation! storage id {:record-structured! #(check-written-input! ctx storage %)})
                         (inc n)
                         n)
                       (catch Exception e
@@ -916,7 +929,7 @@
   ([ctx storage fn-id]
    (type-check-fn-and-dependents! ctx storage fn-id nil))
   ([ctx storage fn-id {:keys [reject-secret?] :as opts}]
-   (let [options (merge {:record-structured! #(record-input-signature! (assoc ctx :storage storage) % nil)} opts)
+   (let [options (merge {:record-structured! #(check-written-input! ctx storage %)} opts)
          rej (type-check-fn-after-mutation! storage fn-id options)]
      (if (and reject-secret? (:secret? rej))
        rej

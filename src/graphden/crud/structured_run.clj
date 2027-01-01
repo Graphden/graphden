@@ -2,6 +2,7 @@
   "Prepare named Run from authorized, versioned input rows and boot-owned native code."
   (:require
     [graphden.crud.fn-execution.lookup :as lookup]
+    [graphden.crud.input-display :as display]
     [graphden.crud.request :as request]
     [graphden.executor.browser-server-values :as values]
     [graphden.executor.browser-source :as source]
@@ -440,7 +441,7 @@
   "The editor displays the same exposed root fields that Run accepts."
   [ctx root]
   (if root
-    (project-public-input ctx root field-facts)
+    (display/read-display ctx [:fields root] #(project-public-input ctx root field-facts))
     {:entries [] :via-names {}}))
 
 

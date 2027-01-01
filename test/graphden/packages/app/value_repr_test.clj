@@ -315,6 +315,14 @@
       (is (vector? (:nodes empty-rendered))))))
 
 
+(deftest nonliteral-nodes-do-not-load-the-preview-registry
+  (let [nodes [{:data {:type "fn"}} {:data {:type "arg" :secretRef true}}]
+        unexpected (fn [& _] (throw (AssertionError. "Unexpected preview lookup")))]
+    (with-redefs [vform/registry-pairs unexpected]
+      (is (= (mapv #(hash-map :node % :repr nil) nodes)
+             (vrepr/literal-preview-entries {} {:nodes nodes} {} unexpected))))))
+
+
 (deftest preview-selection-is-shared-and-failed-renders-consume-budget
   (let [color-id (harness/fn-id "color")
         color-row (sp/read-entity harness/*storage* :fn color-id)

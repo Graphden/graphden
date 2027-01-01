@@ -8,6 +8,7 @@
    tree: no write path calls into it and it calls into none of them."
   (:require
     [graphden.crud.graph-refs :as refs]
+    [graphden.crud.input-display :as display]
     [graphden.crud.request :as request]
     [graphden.crud.secret-shape :as secret-shape]
     [graphden.crud.structured-input :as structured-input]
@@ -763,7 +764,9 @@
   [ctx graph root-id]
   (let [root (some #(when (= root-id (:id %)) %) (:fns graph))]
     (if (and (:input-type-fn-id root) (impl-visible? root))
-      (with-visible-links graph root-id (structured-input/direct-inputs (request/require-storage ctx) root-id))
+      (with-visible-links graph root-id
+        (display/read-display ctx [:links root-id]
+                              #(structured-input/direct-inputs (request/require-storage ctx) root-id)))
       {:graph graph})))
 
 

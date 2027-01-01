@@ -693,16 +693,16 @@ async function changeTourInput(page, owner, field, action, value, dialogTitle, p
   await page.getByRole('button', {name, exact: true, disabled: false}).press('Enter');
   if (dialogTitle) await waitTourTitle(page, dialogTitle, 150000);
   const dialog = page.getByRole('dialog', {name, exact: true});
+  const label = {Bind: 'Value for ', Edit: 'New value for ', Rename: 'New name for '}[action];
+  const control = label && dialog.getByLabel(label + field, {exact: true});
   if (previous !== undefined) {
-    const saved = JSON.parse(await dialog.getByRole('textbox').inputValue());
+    const saved = JSON.parse(await control.inputValue());
     assert(JSON.stringify(saved) === JSON.stringify(previous), 'reopened the exact saved value');
   }
   if (action !== 'Remove') {
-    const label = {Bind: 'Value for ', Edit: 'New value for ', Rename: 'New name for '}[action];
     const nullable = dialog.getByRole('checkbox', {name: 'Use null', exact: true});
     if (value !== null && await nullable.count() && await nullable.isChecked()) await nullable.uncheck();
     const json = await dialog.getByLabel('Value format for ' + field, {exact: true}).count();
-    const control = dialog.getByLabel(label + field, {exact: true});
     if (typeof value === 'boolean' && !json) await control.selectOption(String(value));
     else await control.fill(typeof value === 'string' && !json ? value : JSON.stringify(value));
   }

@@ -1,6 +1,7 @@
 (ns graphden.crud.structured-input-change
   "Edit or unlink an exact owner-authored structured expression."
   (:require
+    [graphden.crud.entities.input-references :as input-refs]
     [graphden.crud.request :as request]
     [graphden.crud.structured-authoring :as authoring]
     [graphden.crud.structured-input :as structured]
@@ -121,7 +122,7 @@
               (check-detachable! storage row version))))))
     (let [patch (when (= action :edit) (replacement exec-ctx ctx row command))]
       {:owner (get-in ctx [:fns fn-id]) :expected-state basis :expected-version version
-       :prior-ref (:ref-fn-id row) :patch patch :proof (input-storage/binding-proof storage action (merge row patch) version)})))
+       :previous row :patch patch :proof (input-storage/binding-proof storage action (merge row patch) version)})))
 
 
 (defn preview
@@ -139,7 +140,7 @@
 
 
 (defn- write-plan!
-  [storage action {:keys [fn-id binding-id]} {:keys [owner patch proof]}]
+  [storage action {:keys [fn-id binding-id]} {:keys [owner patch proof previous]}]
   (let [result (input-storage/binding-call storage :write fn-id binding-id proof
                                            #(access/with-binding-write fn-id binding-id
                                                                        (fn []
@@ -149,6 +150,7 @@
                                                                                      (sp/delete-entity storage :input-binding binding-id))))))]
     (when-not result
       (reject! :input/write-refused "The input binding was not changed"))
+    (input-refs/retire-constructor! storage owner previous)
     owner))
 
 
@@ -175,7 +177,7 @@
       storage (vs/current-branch-id storage) (:binding-id command)
       (fn []
         (let [proposal (plan ctx storage :edit command)]
-          (when-not (and (uuid? from) (= from (:prior-ref proposal)))
+          (when-not (and (uuid? from) (= from (get-in proposal [:previous :ref-fn-id])))
             (reject! :input/stale-preview "The reference target changed"))
           (write-plan! storage :edit command proposal))))))
 

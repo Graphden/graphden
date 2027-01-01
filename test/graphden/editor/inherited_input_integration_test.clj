@@ -2,6 +2,7 @@
   (:require
     [clojure.test :refer [deftest is use-fixtures]]
     [graphden.crud.entities.delete-batch :as deletion]
+    [graphden.crud.entities.input-references :as input-refs]
     [graphden.editor.cohort-preparation :as cohort]
     [graphden.editor.config-preparation :as preparation]
     [graphden.editor.config-templates :as templates]
@@ -12,6 +13,7 @@
     [graphden.input.access :as access]
     [graphden.input.editor-constructors :as constructors]
     [graphden.input.editor-projections :as projections]
+    [graphden.input.rows :as rows]
     [graphden.packages.records.ids :as ids]
     [graphden.storage.graph-writer :as writer]
     [graphden.storage.protocol.core :as sp]
@@ -107,7 +109,7 @@
 
 
 (defn- exercise-list!
-  [storage]
+  [storage detach?]
   (let [home (sp/create-entity storage :ns {:name "personal"})
         parent (ids/fn-id "core.collections" :list)
         field (ids/slot-id parent :items)
@@ -163,6 +165,15 @@
                                (is (= (conj (set helpers) owner) (set (keys (:rows validated)))))))))
       (is (= [[edge items]] (constructors/collect installed {owner stored} edges (constantly nil) read! query!)))
       (is (thrown? clojure.lang.ExceptionInfo (constructors/collect installed {owner stored} edges (constantly :bare-type) read! query!)))
+      (when detach?
+        (let [link (rows/normalize (first edges))
+              helpers (keys (browser-input/generated-owners catalog graph))]
+          (writer/with-write [storage :graph]
+                             (binding [vs/*tombstone-delete?* true]
+                               (access/with-binding-write owner binding-id #(sp/delete-entity storage :input-binding binding-id))
+                               (input-refs/retire-constructor! storage stored link)))
+          (is (empty? (read! :fn helpers)) "Replacing the list leaves no anonymous implementation")
+          (is (some? (sp/read-entity storage :fn owner)))))
       (binding [source/*installed-inputs* catalog]
         (writer/with-write [storage :graph]
                            (let [deleted (deletion/delete-locked! storage [(select-keys stored [:id :name :namespace-id])])]
@@ -174,5 +185,12 @@
 (deftest ordered-inputs-round-trip-on-versioned-storage
   (let [storage (setup/create-versioned-test-storage)]
     (try
-      (exercise-list! storage)
+      (exercise-list! storage false)
+      (finally (sp/close storage)))))
+
+
+(deftest detached-list-retires-its-private-constructor
+  (let [storage (setup/create-versioned-test-storage)]
+    (try
+      (exercise-list! storage true)
       (finally (sp/close storage)))))

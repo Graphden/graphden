@@ -256,13 +256,20 @@
     graph))
 
 
-(defn may-own-implementations?
-  "Shared input types do not imply ownership. Only editor declarations and
-   native constructors can introduce private implementation rows."
-  [installed row]
-  (and (:input-type-fn-id row)
-       (not (contains? (:fns installed) (:id row)))
-       (or (declared? installed row) (constructors/native? installed row))))
+(defn implementation-owners
+  "Collect candidates for verified deletion. A native application with
+   borrowed inputs only owns helpers while a constructor link exists.
+   Read links in batches and leave final ownership proof to capture."
+  [installed functions read-links]
+  (let [personal (remove #(contains? (:fns installed) (:id %)) (filter :input-type-fn-id functions))
+        {declared true others false} (group-by #(boolean (declared? installed %)) personal)
+        native (into #{} (comp (filter #(constructors/native? installed %)) (map :id)) others)]
+    (into (set (map :id declared))
+          (keep (fn [{:keys [fn-id ref-fn-id id]}]
+                  (when (and (contains? native fn-id) ref-fn-id
+                             (= ref-fn-id (ids/uuid-v5 id "list-builder")))
+                    fn-id)))
+          (when (seq native) (read-links native)))))
 
 
 (defn generated-owners

@@ -85,7 +85,11 @@
 (defn- include-implementations
   [storage rows]
   (if-let [installed source/*installed-inputs*]
-    (let [owners (keep #(when (browser-input/may-own-implementations? installed %) (:id %)) (vals rows))
+    (let [owners (browser-input/implementation-owners
+                   installed (vals rows)
+                   (fn [ids]
+                     (mapcat #(sp/query-entities storage :input-binding {:fn-id (vec %)})
+                             (partition-all sp/*max-batch-size* ids))))
           authorize! (when (seq owners) (tenancy/browser-source-policy storage))
           generated (into {}
                           (mapcat #(browser-input/generated-owners installed

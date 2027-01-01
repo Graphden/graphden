@@ -1,7 +1,10 @@
 (ns graphden.crud.entities.input-references
   "Reference checks shared by individual and exact-receipt function deletion."
   (:require
+    [graphden.crud.package-guard :as package-guard]
     [graphden.input.authority :as authority]
+    [graphden.input.list-builder :as builder]
+    [graphden.input.list-constructor-receipt :as receipt]
     [graphden.input.migration :as migration]
     [graphden.input.references :as references]
     [graphden.storage.graph-writer :as writer]
@@ -84,3 +87,27 @@
         (doseq [id unused]
           (writer/assert-write-authorized! storage :fn (get rows id) id))
         (delete-authorized! storage unused)))))
+
+
+(defn retire-constructor!
+  "After replacing a list expression, retire only its proven anonymous
+   implementation. The writer transaction still owns the old link and
+   rolls back the edit if another graph needs the constructor."
+  [storage owner {:keys [id target-path ref-fn-id] :as link}]
+  (when (and ref-fn-id (= 1 (count target-path))
+             (= ref-fn-id (:builder-id (builder/origin (:id owner) (first target-path) id))))
+    (let [row (sp/read-entity storage :fn ref-fn-id)
+          ids #{ref-fn-id}]
+      (when-not (and row (nil? (:name row)) (empty? (:parent-ids row))
+                     (= (:org-id owner) (:org-id row))
+                     (= (:namespace-id owner) (:namespace-id row))
+                     (receipt/linked-builder? link row)
+                     (not (package-guard/delete-rejection storage :fn row)))
+        (deny!))
+      (writer/assert-write-authorized! storage :fn row ref-fn-id)
+      (when (seq (sp/query-ref-many-owners-batch storage :fn :parent-ids ids))
+        (deny!))
+      (assert-unused! storage ids)
+      (binding [versioned/*tombstone-delete?* true]
+        (delete-authorized! storage ids)
+        (retire-inputs! storage [row])))))

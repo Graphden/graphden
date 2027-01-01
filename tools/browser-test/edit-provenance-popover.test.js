@@ -32,7 +32,11 @@ withInputProbe('str-len', 'string', async (page, owner, open) => {
   assert.match(await link.locator('..').innerText(), /\btext\b/);
   await page.keyboard.press('Escape');
   await popover.waitFor({state: 'hidden'});
+  assert.ok(await panel.isVisible(), 'first Escape keeps the input panel open');
   assert.equal(await badge.getAttribute('aria-expanded'), 'false');
+  assert.ok(await badge.evaluate(el => el === document.activeElement));
+  await page.keyboard.press('Escape');
+  await panel.waitFor({state: 'hidden'});
 }).catch(error => {
   console.error('edit-provenance-popover failed:', error);
   process.exitCode = 1;

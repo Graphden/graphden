@@ -132,6 +132,10 @@ function observePopoverAnchor(el, anchor, place, subscribePositionChange) {
 // on top of the Organization panel).
 const _popoverRegistry = [];
 
+function hasVisiblePopover() {
+  return _popoverRegistry.some(p => p.isVisible());
+}
+
 function dismissAllPopovers() {
   for (const p of _popoverRegistry) {
     try { if (p.isVisible()) p.onDismiss(); } catch (_) { /* keep sweeping */ }

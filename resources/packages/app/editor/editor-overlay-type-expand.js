@@ -683,6 +683,8 @@ function installInlinePositionListeners() {
 // at load so the tour's own listener sees the preventDefault.
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape' || e.defaultPrevented) return;
+  // A nested dialog may register its Escape listener after this one.
+  if (typeof hasVisiblePopover === 'function' && hasVisiblePopover()) return;
   if (![...inlineHostsByPath.values()].some(host => host.style.display !== 'none')) return;
   hideAllInlineHosts();
   e.preventDefault();

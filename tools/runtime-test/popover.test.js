@@ -183,7 +183,7 @@ function popoverUnderTest(viewport) {
     isVisible: () => state.visible,
     onDismiss: () => { state.dismissed += 1; },
   });
-  return { fire, document, el, inside, anchor, anchorChild, outside, state };
+  return { ctx, fire, document, el, inside, anchor, anchorChild, outside, state };
 }
 
 
@@ -235,6 +235,13 @@ test('a hidden popover ignores everything', () => {
          + 'load and must cost nothing until the popover opens');
 });
 
+
+test('inline panels can defer Escape while a registered popover is visible', () => {
+  const p = popoverUnderTest();
+  assert(p.ctx.hasVisiblePopover(), 'visible dialog gets Escape first');
+  p.state.visible = false;
+  assert(!p.ctx.hasVisiblePopover(), 'a hidden dialog does not block the next Escape');
+});
 
 test('Escape closes it, and is marked as consumed', () => {
   const p = popoverUnderTest();

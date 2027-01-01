@@ -10,7 +10,7 @@
 //   G. The Explorer's namespace rename → Undo → old name; its trash on the
 //      namespace → Undo → re-created; its trash on a graph → Undo → revived.
 const {chromium} = require('playwright');
-const {assert, newContext, api, nodeApiJson, getEntities, deleteFnByName, waitForServerHealthy, submitInlineRow, BASE}
+const {assert, newContext, api, nodeApiJson, getEntities, nodeApi, waitForServerHealthy, submitInlineRow, BASE}
   = require('./edit-test-helpers');
 const {writeInput, readInput} = require('./structured-input-helpers');
 const {changeTourInput, openRowActionsFor} = require('./tutorial-tour-helpers');
@@ -25,16 +25,21 @@ const NS = 'undons' + RUN_ID;
 const NS_RENAMED = 'undonsx' + RUN_ID;
 const NSFN = 'undo-nsfn' + RUN_ID;
 
-async function cleanup(page) {
-  for (const n of [USER, RENAMED, CHILD, SCALAR, LISTY, NSFN]) {
-    try { await deleteFnByName(page, n); } catch (_) {}
-  }
-  try {
-    const ents = await nodeApiJson('GET', '/api/graph/entities?scope=tree');
-    for (const ns of (ents.namespaces || [])) {
-      if (ns.name === NS || ns.name === NS_RENAMED) await api(page, 'DELETE', '/api/entities/ns/' + ns.id);
+const createdFns = new Set();
+const createdNamespaces = new Set();
+
+async function removed(id) {
+  const response = await nodeApi('GET', '/api/entities/fn/' + id);
+  return response.status === 404 && (await response.json()).error === 'function-not-found';
+}
+
+async function cleanup() {
+  for (const [kind, ids] of [['fn', createdFns], ['ns', createdNamespaces]]) {
+    for (const id of [...ids].reverse()) {
+      const result = await nodeApi('DELETE', '/api/entities/' + kind + '/' + id);
+      assert(result.ok || result.status === 404, 'remove exact ' + kind + ' fixture');
     }
-  } catch (_) {}
+  }
 }
 
 // All callers act on the selected graph, including immediately after a binding
@@ -49,6 +54,8 @@ async function extendVia(page, ownerName, childName) {
   await page.evaluate(() => document.querySelector('.row-actions-popover [data-action="extend-fn"]')
     .dispatchEvent(new MouseEvent('click', {bubbles: true})));
   await page.waitForSelector('.arg-value-edit-popover .arg-value-edit-input', {timeout: 10000});
+  const creation = page.waitForResponse(r => r.request().method() === 'POST'
+    && new URL(r.url()).pathname === '/api/entities/fn');
   await page.evaluate((name) => {
     const pop = document.querySelector('.arg-value-edit-popover');
     const input = pop.querySelector('.arg-value-edit-input');
@@ -56,8 +63,13 @@ async function extendVia(page, ownerName, childName) {
     input.dispatchEvent(new Event('input', {bubbles: true}));
     Array.from(pop.querySelectorAll('.arg-value-edit-btn')).find((b) => b.textContent.trim() === 'Save').click();
   }, childName);
-  await page.waitForFunction((name) => (graphData?.fns || []).some((f) => f.name === name),
-    childName, {timeout: 30000, polling: 200});
+  const response = await creation;
+  const id = response.headers()['x-graphden-created-id'];
+  assert(response.ok() && id, 'extend returned the created function identity');
+  createdFns.add(id);
+  await page.waitForFunction(id => selectedFnId === id && graphData?.fns.some(f => f.id === id),
+    id, {timeout: 30000, polling: 200});
+  return {id};
 }
 
 const undoToast = (page) => page.evaluate(() => {
@@ -73,14 +85,13 @@ const undoToast = (page) => page.evaluate(() => {
   console.log('edit-undo — the 30-second Undo: extend / rename / refused-in-use / Space u');
 
   try {
-    await cleanup(page);
     await waitForServerHealthy();
 
     // ------------------------------------------------------------ A
     await page.goto(BASE + '/#core.arithmetic.add');
     await page.waitForFunction(() => typeof graphData !== 'undefined'
       && (graphData?.fns || []).some((f) => f.name === 'add'), null, {timeout: 30000, polling: 100});
-    await extendVia(page, 'add', CHILD);
+    const first = await extendVia(page, 'add', CHILD);
     let toast = await undoToast(page);
     assert(toast && toast.visible && toast.label === 'Created ' + CHILD,
       'the toast offers to undo the create: ' + JSON.stringify(toast));
@@ -89,13 +100,12 @@ const undoToast = (page) => page.evaluate(() => {
     await page.click('#gd-undo-toast .gd-undo-toast-btn');
     await page.waitForFunction((name) => !(graphData?.fns || []).some((f) => f.name === name),
       CHILD, {timeout: 30000, polling: 200});
-    const gone = (await getEntities(page, CHILD)).fns.find((f) => f.name === CHILD);
-    assert(!gone, 'the created fn is deleted by Undo');
+    assert(await removed(first.id), 'the created fn is deleted by Undo');
     assert(await page.evaluate(() => gdUndoAvailable()) === false, 'the entry is consumed');
     console.log('  A: extend → Undo → gone ✓');
 
     // ------------------------------------------------------------ B
-    await extendVia(page, 'add', CHILD);
+    const child = await extendVia(page, 'add', CHILD);
     // Rename through the ⋯ → ✎ Rename popover on the child's own card.
     await page.goto(BASE + '/#core.arithmetic.' + CHILD);
     await page.waitForFunction((name) => (graphData?.fns || []).some((f) => f.name === name),
@@ -126,7 +136,7 @@ const undoToast = (page) => page.evaluate(() => {
       && [...document.querySelectorAll('.node-overlay')].some(el => el.textContent.includes(name))
       && document.querySelector('#gd-inspector')?.textContent.includes(name),
       CHILD, {timeout: 30000, polling: 200});
-    const back = (await getEntities(page, CHILD)).fns.find((f) => f.name === CHILD);
+    const back = (await getEntities(page, child.id)).fns.find((f) => f.name === CHILD);
     assert(back, 'the old name is back after Undo');
     console.log('  B: rename → Undo → old name ✓');
 
@@ -136,9 +146,7 @@ const undoToast = (page) => page.evaluate(() => {
     await page.goto(BASE + '/#core.logic.const');
     await page.waitForFunction(() => (graphData?.fns || []).some((f) => f.name === 'const'),
       null, {timeout: 30000, polling: 100});
-    await extendVia(page, 'const', USER);
-    const child = (await getEntities(page, CHILD)).fns.find((f) => f.name === CHILD);
-    const user = (await getEntities(page, USER)).fns.find((f) => f.name === USER);
+    const user = await extendVia(page, 'const', USER);
     // Re-record a create entry for CHILD (the journal only holds this tab's
     // gestures; C exercises the refusal path, not the recording).
     await page.evaluate(([name, id]) => gdUndoRecordCreatedFn(name, id), [CHILD, child.id]);
@@ -162,7 +170,7 @@ const undoToast = (page) => page.evaluate(() => {
     await page.keyboard.press('u');
     await page.waitForFunction((name) => !(graphData?.fns || []).some((f) => f.name === name),
       CHILD, {timeout: 30000, polling: 200});
-    assert(!(await getEntities(page, CHILD)).fns.find((f) => f.name === CHILD),
+    assert(await removed(child.id),
       'Space u undid the create once the reference was gone');
     console.log('  D: Space u ✓');
     // …and the chord: Ctrl+Z undoes a fresh create from the canvas, while
@@ -196,8 +204,7 @@ const undoToast = (page) => page.evaluate(() => {
     await page.goto(BASE + '/#core.strings.str-upper');
     await page.waitForFunction(() => (graphData?.fns || []).some((f) => f.name === 'str-upper'),
       null, {timeout: 30000, polling: 100});
-    await extendVia(page, 'str-upper', SCALAR);
-    const scalar = (await getEntities(page, SCALAR)).fns.find(f => f.name === SCALAR);
+    const scalar = await extendVia(page, 'str-upper', SCALAR);
     const stringId = await changeTourInput(page, SCALAR, 'string', 'Bind', 'abc');
     assert(await page.evaluate(() => gdUndoLastLabel()) === 'Bound string', 'scalar undo recorded');
     const before = (await readInput(page, scalar.id)).occupied;
@@ -210,8 +217,7 @@ const undoToast = (page) => page.evaluate(() => {
     await page.goto(BASE + '/#core.arithmetic.add');
     await page.waitForFunction(() => (graphData?.fns || []).some(f => f.name === 'add'),
       null, {timeout: 30000, polling: 100});
-    await extendVia(page, 'add', LISTY);
-    const listy = (await getEntities(page, LISTY)).fns.find(f => f.name === LISTY);
+    const listy = await extendVia(page, 'add', LISTY);
     const listId = await changeTourInput(page, LISTY, 'nums', 'Bind', [7]);
     await changeTourInput(page, LISTY, 'nums', 'Edit', [7, 9], null, [7]);
     assert(await page.evaluate(() => gdUndoLastLabel()) === 'Edited nums', 'list undo recorded');
@@ -239,7 +245,7 @@ const undoToast = (page) => page.evaluate(() => {
       .dispatchEvent(new MouseEvent('click', {bubbles: true})));
     await page.waitForFunction((name) => !(graphData?.fns || []).some((f) => f.name === name),
       SCALAR, {timeout: 30000, polling: 200});
-    assert(!(await getEntities(page, SCALAR)).fns.find((f) => f.name === SCALAR), 'the fn is gone');
+    assert(await removed(scalar.id), 'the fn is gone');
     toast = await undoToast(page);
     assert(toast && toast.visible && /^Deleted /.test(toast.label || ''),
       'the toast offers to undo the delete: ' + JSON.stringify(toast));
@@ -253,7 +259,7 @@ const undoToast = (page) => page.evaluate(() => {
     await page.click('#gd-undo-toast .gd-undo-toast-btn');
     await page.waitForFunction((name) => (graphData?.fns || []).some((f) => f.name === name),
       SCALAR, {timeout: 30000, polling: 200});
-    const revivedEnts = await getEntities(page, SCALAR);
+    const revivedEnts = await getEntities(page, scalar.id);
     const revived = revivedEnts.fns.find((f) => f.name === SCALAR);
     assert(revived && revived.id === scalar.id, 'the SAME fn is back (its identity, not a new row)');
     assert(revived['structured-input'].occupied.some(f => f['binding-id'] === keptId && f['edit-value'] === 'kept'),
@@ -268,7 +274,11 @@ const undoToast = (page) => page.evaluate(() => {
     await api(page, 'POST', '/api/entities/ns', 'name=' + NS);
     const nsRow = (await nodeApiJson('GET', '/api/graph/entities?scope=tree')).namespaces.find((n) => n.name === NS && !n['parent-id']);
     assert(nsRow, 'the namespace was created');
-    await api(page, 'POST', '/api/entities/fn', 'name=' + NSFN + '&namespace-id=' + nsRow.id);
+    createdNamespaces.add(nsRow.id);
+    const created = await nodeApi('POST', '/api/entities/fn', 'name=' + NSFN + '&namespace-id=' + nsRow.id);
+    const nsFnId = created.headers.get('X-Graphden-Created-Id');
+    assert(created.ok && nsFnId, 'namespace fixture identity');
+    createdFns.add(nsFnId);
     // Rows made over the API are not in the tree yet — a hash change
     // does not reload it; a real navigation does.
     await page.goto(BASE + '/?x=' + RUN_ID + '#' + NS + '.' + NSFN);
@@ -372,13 +382,12 @@ const undoToast = (page) => page.evaluate(() => {
     await page.waitForFunction((n) => (graphData?.fns || []).some((f) => f.name === n), NSFN, {timeout: 30000, polling: 200});
     await page.waitForFunction(() => _graphRefreshDepth === 0 && !_gdUndoBusy,
       null, {timeout: 30000, polling: 100});
-    assert((await getEntities(page, NSFN)).fns.some((f) => f.name === NSFN),
+    assert((await getEntities(page, nsFnId)).fns.some((f) => f.name === NSFN),
       'the Explorer delete Undo revived the server row');
     console.log('  G2: Explorer trash on a graph → Undo → revived ✓');
 
     // … then empty the namespace for real and delete IT; Undo re-creates it.
-    const nsFn = (await getEntities(page, NSFN)).fns.find((f) => f.name === NSFN);
-    await api(page, 'DELETE', '/api/entities/fn/' + nsFn.id);
+    await api(page, 'DELETE', '/api/entities/fn/' + nsFnId);
     await page.evaluate(() => { if (typeof initGraph === 'function') return initGraph(); });
     await page.waitForFunction(() => !document.body.classList.contains('editor-busy'), null, {timeout: 30000, polling: 100});
     await page.evaluate((n) => {
@@ -394,8 +403,10 @@ const undoToast = (page) => page.evaluate(() => {
     await page.click('#gd-undo-toast .gd-undo-toast-btn');
     await page.waitForFunction((n) => Array.from(document.querySelectorAll('.ns-header'))
       .some((x) => x.querySelector('.ns-label')?.textContent.trim() === n), NS, {timeout: 30000, polling: 200});
-    assert((await nodeApiJson('GET', '/api/graph/entities?scope=tree')).namespaces.some((n) => n.name === NS && !n['parent-id']),
-      'the namespace is back');
+    const restoredNs = (await nodeApiJson('GET', '/api/graph/entities?scope=tree')).namespaces
+      .find(n => n.name === NS && !n['parent-id']);
+    assert(restoredNs?.id, 'the namespace is back');
+    createdNamespaces.add(restoredNs.id);
     console.log('  G3: namespace delete → Undo → re-created ✓');
 
     console.log('PASS');
@@ -423,7 +434,6 @@ const undoToast = (page) => page.evaluate(() => {
     } catch (_) { /* best effort */ }
     process.exitCode = 1;
   } finally {
-    await cleanup(page);
-    await browser.close();
+    try { await browser.close(); } finally { await cleanup(); }
   }
 })();

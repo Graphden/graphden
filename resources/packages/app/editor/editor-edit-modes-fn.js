@@ -209,8 +209,7 @@ function enterExtendEditMode(fn, anchorEl, opts) {
           if (typeof gdRememberLastNs === 'function') gdRememberLastNs(nsId || null);
           if (!useSiteArg) {
             if (typeof gdUndoRecordCreatedFn === 'function') {
-              const backTo = (typeof getQualifiedFnName === 'function') ? getQualifiedFnName(fn) : fn.name;
-              gdUndoRecordCreatedFn(newName, pendingExactId, backTo);
+              gdUndoRecordCreatedFn(newName, pendingExactId, fn.id);
             }
             return true;
           }

@@ -216,6 +216,19 @@ function load(opts = {}) {
     assert(await t.ctx.gdUndoLast() === false, 'stale when the live name differs');
   });
 
+  await test('undo clears the deleted bookmark before refresh and respects newer navigation', async () => {
+    const {ctx} = load({authMutate: async () => ({status: 200})});
+    ctx.window.location = {hash: '#deleted'};
+    ctx.gdClearSelection = () => { ctx.window.location.hash = ''; };
+    ctx.initGraph = async () => {
+      assert(!ctx.window.location.hash, 'refresh cannot reopen the deleted function');
+      ctx.window.location.hash = '#other';
+    };
+    ctx.gdUndoRecordCreatedFn('child', 'created-id', 'parent-id');
+    assert(await ctx.gdUndoLast(), 'undo succeeded');
+    assert(!ctx.__selected, 'late refresh cannot replace another selection');
+  });
+
   await test('created-fn recorder: deletes only the confirmed ID without a search; 409 is a refusal', async () => {
     const calls = [];
     const t = load({
@@ -233,16 +246,16 @@ function load(opts = {}) {
     });
     t.ctx.gdUndoRecordCreatedFn('foo', null);
     assert(!t.ctx.gdUndoAvailable(), 'no speculative undo without an id');
-    t.ctx.gdUndoRecordCreatedFn('foo', 'mine', 'core.parent');
+    t.ctx.gdUndoRecordCreatedFn('foo', 'mine', 'parent-id');
     assert(await t.ctx.gdUndoLast() === true, 'undone');
     assert(calls.length === 1 && calls[0] === 'DELETE /api/entities/fn/mine', 'only the created id was deleted: ' + calls.join(' | '));
-    assert(t.ctx.__inits === 1 && t.ctx.__selected === 'core.parent',
+    assert(t.ctx.__cleared === 1 && t.ctx.__inits === 1 && t.ctx.__selected === 'fn:parent-id',
            'the editor goes back to the parent the child was made from');
     // A fn made from the Explorer has no parent to return to: the selection
     // is dropped outright and the graph reloaded.
     t.ctx.gdUndoRecordCreatedFn('foo', 'mine');
     assert(await t.ctx.gdUndoLast() === true, 'undone');
-    assert(t.ctx.__cleared === 1 && t.ctx.__inits === 2, 'no parent → selection cleared + reload');
+    assert(t.ctx.__cleared === 2 && t.ctx.__inits === 2, 'no parent → selection cleared + reload');
     // A fn that is now in use: the server refuses, the entry stays.
     t.ctx.gdUndoRecordCreatedFn('foo', 'other');
     assert(await t.ctx.gdUndoLast() === false, 'refused');

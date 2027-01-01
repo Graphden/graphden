@@ -266,20 +266,16 @@ async function _gdUndoResult(response) {
   return { ok: false, error };
 }
 
-// After a create is undone the editor must not sit on the deleted fn (a
-// stale card over a dead selection — the state a plain reload leaves).
-// Go back where the gesture started: the parent that was extended /
-// wrapped (`backTo`, its qualified name), or, for a fn made from the
-// Explorer, to no selection at all — the same move ⋯ → Delete makes.
-async function _gdUndoLeaveDeleted(backTo) {
-  if (backTo && typeof selectFnByName === 'function') {
-    if (typeof initGraph === 'function') await initGraph();
-    await selectFnByName(backTo);
-    return;
-  }
+// Drop the deleted bookmark before refresh. Otherwise initGraph tries to
+// reopen the tombstone and may even resolve a namesake in another namespace.
+async function _gdUndoLeaveDeleted(parentId) {
   if (typeof gdClearSelection === 'function') gdClearSelection();
-  else { try { if (typeof window !== 'undefined' && window.location) window.location.hash = ''; } catch (_) { /* ignore */ } }
+  else if (typeof window !== 'undefined' && window.location) window.location.hash = '';
   if (typeof initGraph === 'function') await initGraph();
+  // Respect navigation that happened while the tree was refreshing.
+  if (parentId && !window.location?.hash && typeof selectFnByName === 'function') {
+    await selectFnByName('fn:' + parentId);
+  }
 }
 
 // Extend IN PLACE (editor-edit-modes-fn.js): a child of `parentId` was
@@ -310,14 +306,14 @@ function gdUndoRecordExtendInPlace(name, childId, arg, parentId, written) {
 
 // A fresh fn (extend / wrap / new graph): undo = tombstone it. The server
 // refuses while something references it (409), which is the right answer.
-function gdUndoRecordCreatedFn(name, id, backTo) {
+function gdUndoRecordCreatedFn(name, id, parentId) {
   if (!id) return;
   gdUndoRecord({
     label: 'Created ' + name,
     undo: async () => {
       const r = await authMutate('DELETE', API.api_entities_type_id('fn', id));
       const res = await _gdUndoResult(r);
-      if (res.ok) await _gdUndoLeaveDeleted(backTo);
+      if (res.ok) await _gdUndoLeaveDeleted(parentId);
       return res;
     },
   });

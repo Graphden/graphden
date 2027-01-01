@@ -19,6 +19,7 @@
     [graphden.graph.personal-home :as personal-home]
     [graphden.input.access :as access]
     [graphden.input.read-view :as view]
+    [graphden.input.rows :as rows]
     [graphden.input.storage :as inputs]
     [graphden.storage.graph-writer :as writer]
     [graphden.storage.protocol.core :as sp]
@@ -76,10 +77,22 @@
 
 (defn- creation-inputs
   [storage owners bindings]
-  (let [targets (into owners (comp (mapcat (juxt :ref-fn-id :resolver-fn-id :type-override-fn-id))
-                                   (remove nil?)) bindings)]
+  ;; A scope traverses an edge by binding ID. Only those references need
+  ;; a body for path validation. Other references still require an authorized
+  ;; declaration in this transaction for the branch and ownership checks.
+  (let [authorize! (tenancy/browser-source-policy storage)
+        scopes (into #{} (comp (mapcat (juxt :scope-path :projection-scope-path))
+                               (remove nil?)
+                               (mapcat rows/uuid-path)) bindings)
+        roots (into owners (comp (mapcat (fn [{:keys [id ref-fn-id resolver-fn-id type-override-fn-id]}]
+                                           [resolver-fn-id type-override-fn-id (when (scopes id) ref-fn-id)]))
+                                 (remove nil?)) bindings)]
     (try
-      (view/collect-roots storage targets (tenancy/browser-source-policy storage))
+      (let [frozen (view/collect-roots storage roots authorize!)
+            endpoints (into #{} (comp (keep :ref-fn-id) (remove (:fns frozen))) bindings)]
+        (if (seq endpoints)
+          (update frozen :fns merge (view/authorized-functions storage endpoints authorize!))
+          frozen))
       (catch clojure.lang.ExceptionInfo error
         ;; A whole cohort may exceed the single browser closure budget.
         ;; Retain full branch validation when a bounded view is unavailable.

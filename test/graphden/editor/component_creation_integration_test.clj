@@ -217,6 +217,8 @@
 (deftest copied-type-structure-exports-after-selection
   (let [ctx (:ctx ga/*bootstrap*)
         storage (:storage ctx)
+        ;; Start a fresh selection, independent of preceding retention tests.
+        _ (preferences/write! storage "components" nil false nil)
         created (apply-preview (preview "canvas-type-structure"))
         manifest (get-in created [:body :manifest])
         id (get-in manifest [:roots :configuration-id])]
@@ -238,6 +240,8 @@
 (deftest copied-value-presentation-exports-after-editing-a-refined-default
   (let [ctx (:ctx ga/*bootstrap*)
         storage (:storage ctx)
+        ;; Start a fresh selection, independent of preceding retention tests.
+        _ (preferences/write! storage "components" nil false nil)
         created (apply-preview (preview "canvas-values"))
         manifest (get-in created [:body :manifest])
         id (get-in manifest [:roots :configuration-id])

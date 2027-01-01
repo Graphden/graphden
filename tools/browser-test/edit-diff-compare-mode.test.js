@@ -77,19 +77,15 @@ async function cleanup(page) {
                                        {headers: {'X-Graphden-Branch': branch}});
       return r.ok ? r.json() : null;
     }, FEAT);
-    for (const nm of [PAIR_FN, ...CHAIN_FNS.slice().reverse(), INSIDE_FN, REF_FN, EFF_FN, VAL_FN, 'cmp-sugg-fn' + RUN_ID]) {
+    // Only these fixtures were created on main. The applied suggestion
+    // belongs to the two archived branches and never existed on main.
+    for (const nm of [PAIR_FN, ...CHAIN_FNS.slice().reverse(), INSIDE_FN, REF_FN, EFF_FN, VAL_FN, COSM_FN]) {
       const f = (ents?.fns || []).find((x) => x.name === nm);
       if (f) {
         await page.evaluate(async (id) => {
           await window.authFetch('/api/entities/fn/' + id, {method: 'DELETE'});
         }, f.id);
       }
-    }
-    const cosm = (ents?.fns || []).find((f) => f.name === COSM_FN);
-    if (cosm) {
-      await page.evaluate(async (id) => {
-        await window.authFetch('/api/entities/fn/' + id, {method: 'DELETE'});
-      }, cosm.id);
     }
     const probe = (ents?.fns || []).find((f) => f.name === PROBE_FN);
     if (probe) {
@@ -119,7 +115,6 @@ async function cleanup(page) {
   try {
     await page.goto((process.env.GRAPHDEN_URL || 'http://localhost:9002') + '/');
     await page.waitForSelector('#branch-chip-btn', {timeout: 10000});
-    await cleanup(page);
     await page.waitForFunction(() => {
       const selected = window.gdUIConfigurationState?.()?.selection?.['fn-id'];
       return selected && window.gdUIComponentRuntimeIdentity?.('explorer') === selected;

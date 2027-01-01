@@ -16,7 +16,7 @@ let runs = 0;
 const inputs = [];
 const runtime = graph.createRuntime(plan, {operationLimit: 2048});
 const ctx = vm.createContext({Map, Set, console, Number, Object, window: {},
-  lookups: {fnMap: new Map(), bindingsByFn: new Map(), inheritanceLevelsCache: new Map()},
+  lookups: {fnMap: new Map(), inheritanceLevelsCache: new Map()},
 });
 Object.assign(ctx.window, {GraphdenBrowser: graph, GraphdenBuiltinPlans: {plans: {canvasInheritance: plan}},
   gdCheckCanvasFlowStyles() {}, addEventListener() {},
@@ -56,7 +56,15 @@ ctx.layers = [['root'], ['anonymous'], ['b']];
 ctx.lookups.fnMap.set('root', {id: 'root', name: 'root', 'parent-ids': ['anonymous']});
 assert.equal(vm.runInContext('buildAncestorLevels(layers).length', ctx), 3,
   'anonymous inherited label retains its distinct native row actions');
-ctx.lookups.bindingsByFn.set('anonymous', [{value: 1}]);
+const clickableRows = () => Array.from(vm.runInContext('buildAncestorLevels(layers)', ctx), row => row.anyClickable);
+ctx.window.gdStructuredInputFor = () => ({fields: [{name: 'available'}]});
+assert.deepEqual(clickableRows(), [false, false, false]);
+for (const key of ['occupied', 'bound-fields', 'direct-inputs', 'vault-controls']) {
+  ctx.window.gdStructuredInputFor = id => id === 'root' ? {[key]: [{path: ['x']}]} : null;
+  assert.deepEqual(clickableRows(), [true, false, false], key);
+}
+ctx.window.gdStructuredInputFor = () => null;
+assert.deepEqual(clickableRows(), [false, false, false], 'changing selection clears previous controls');
 assert.equal(vm.runInContext('buildAncestorLevels(layers).length', ctx), 3,
   'anonymous clickability/controls are never lost through display equivalence');
 // Tight per-step budget is independent of topology length. Native traversal

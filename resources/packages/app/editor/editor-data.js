@@ -107,7 +107,6 @@ function clientSubtype(sub, sup) {
 //                        `:required` — editor-overlay-seal.js)
 //   slotByFnAndName    — [fn-id, slot-name-keyword] → slot row
 //   bindingMap         — id → binding row
-//   bindingsByFn       — fn-id → [bindings on it]
 //   bindingByFnSlot    — [fn-id, slot-id] → binding row
 //   itemsByBinding     — binding-id → [list-items] sorted by :position
 //
@@ -121,7 +120,6 @@ function buildLookups(data) {
   const fnSlotsByFn = new Map();
   const slotByFnAndName = new Map();
   const bindingMap = new Map();
-  const bindingsByFn = new Map();
   const bindingByFnSlot = new Map();
   const itemsByBinding = new Map();
   const nsMap = new Map();
@@ -155,10 +153,6 @@ function buildLookups(data) {
   (data.bindings || []).forEach(b => {
     bindingMap.set(b.id, b);
     const fnId = b['fn-id'];
-    if (fnId) {
-      if (!bindingsByFn.has(fnId)) bindingsByFn.set(fnId, []);
-      bindingsByFn.get(fnId).push(b);
-    }
     if (fnId && b['slot-id']) {
       bindingByFnSlot.set(fnId + '|' + b['slot-id'], b);
     }
@@ -233,7 +227,7 @@ function buildLookups(data) {
 
   return { fnMap,
            slotMap, fnSlotsByFn, slotByFnAndName, slotByFnSourceSlot, slotOwnerById,
-           bindingMap, bindingsByFn, bindingByFnSlot, itemsByBinding,
+           bindingMap, bindingByFnSlot, itemsByBinding,
            nsMap, nsPathMap,
            fnUsedAsParent, fnUsedAsRef, nsHasChildNs, nsHasChildFn,
            nsTypeErrors, nsTypeCounts, nsFnCounts,
@@ -486,18 +480,12 @@ function uniqueInheritancePath(targetId, sourceId) {
 // ARG RESOLUTION
 // ============================================================================
 
-// Check if fn sets any of its slots — a binding row with a value,
-// a ref, or list-append. These are the bindings that make ancestor
-// rows "interesting" enough to render as their own group on the
-// fn-overlay.
-function fnSetsArgs(fnId) {
-  const bindings = (lookups.bindingsByFn?.get(fnId)) || [];
-  return bindings.some(b => {
-    const hasValue = b.value !== null && b.value !== undefined;
-    const hasRef = !!b['ref-fn-id'];
-    const hasItems = !!b['list-append'];
-    return hasValue || hasRef || hasItems;
-  });
+// Use the same authorized fields as the canvas input strip. An unbound
+// declaration alone does not give the row anything to expand.
+function hasVisibleBoundInputs(fnId) {
+  const view = window.gdStructuredInputFor?.(fnId);
+  return !!(view?.occupied?.length || view?.['bound-fields']?.length ||
+    view?.['vault-controls']?.length || view?.['direct-inputs']?.length);
 }
 
 // ============================================================================
@@ -516,9 +504,8 @@ function fnSetsArgs(fnId) {
 //
 // Returns: [{
 //   depth: number,
-//   fns: [{fnId, name, setsArgs}],
+//   fns: [{fnId, name, isClickable}],
 //   isMI: bool,
-//   anySets: bool,
 //   groupId, groupMaxDepth
 // }]
 function buildAncestorLevels(levels, useSite = false) {
@@ -543,15 +530,13 @@ function buildAncestorLevels(levels, useSite = false) {
         fnId,
         name: displayName || (topLevel ? '' : '(anonymous)'),
         description: fn?.description,
-        setsArgs: fnSetsArgs(fnId),
-        isClickable: fnSetsArgs(fnId)  // has value or ref-id → produces new nodes on expand
+        isClickable: hasVisibleBoundInputs(fnId)
       };
     });
     return {
       depth,
       fns,
       isMI: fns.length > 1,
-      anySets: fns.some(f => f.setsArgs),
       anyClickable: fns.some(f => f.isClickable)
     };
   });

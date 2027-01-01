@@ -39,6 +39,7 @@ test('leaf selection clicks one visible exact identity despite duplicate search 
 });
 
 test('color assertions wait for the asynchronous typed control before editing', async () => {
+  let selected = false;
   let mounted = false;
   let edited;
   let saved = false;
@@ -62,6 +63,11 @@ test('color assertions wait for the asynchronous typed control before editing', 
   };
   const page = {
     locator(selector) {
+      if (selector === '#gd-inspector [data-insp-tab="bindings"]') return {
+        getAttribute: async name => { assert.equal(name, 'aria-selected'); return String(selected); },
+        click: async () => { selected = true; events.push('open-bindings'); },
+      };
+      assert(selected);
       if (selector === '.arg-value-edit-popover') return popover;
       assert.equal(selector, '[data-inspector-inputs="owned-id"]');
       return {locator(button) {
@@ -72,7 +78,12 @@ test('color assertions wait for the asynchronous typed control before editing', 
     },
   };
   await editOwnValue(page, 'owned-id', 'value', '#fff7ed');
-  assert.deepEqual(events, ['open-exact-field', 'await-form', 'check-widget', 'edit']);
+  const edit = ['open-exact-field', 'await-form', 'check-widget', 'edit'];
+  assert.deepEqual(events, ['open-bindings', ...edit]);
+  events.length = 0;
+  mounted = saved = false;
+  await editOwnValue(page, 'owned-id', 'value', '#fff7ed');
+  assert.deepEqual(events, edit, 'the active tab stays selected');
   assert.equal(edited, '#fff7ed');
   assert.equal(saved, true);
 });

@@ -211,7 +211,7 @@
    (let [by-source @(per-org-atom)
          m (or (get by-source source)
                (apply merge-with merge (vals by-source)))]
-     (merge (get m nil) (get m public-org) (get m org)))))
+     (merge {} (get m nil) (get m public-org) (get m org)))))
 
 
 (defn forget-alias-source!

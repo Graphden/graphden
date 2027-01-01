@@ -30,6 +30,13 @@
 (use-fixtures :once (setup/create-container-fixture))
 
 
+(deftest empty-alias-snapshot-supports-lookup
+  (binding [cr/*per-org-aliases-override* (atom {})
+            types/*type-aliases-override* (atom (cr/org-alias-snapshot "public" "public"))]
+    (is (= {} @types/*type-aliases-override*))
+    (is (= :unregistered (types/resolve-alias :unregistered)))))
+
+
 (deftest org-alias-snapshot-isolates-same-named-types-per-org
   ;; §4 Risk-2 fix: two orgs each define a type `Foo` differently. The global
   ;; alias registry collapses both to one `:Foo` (last-write-wins), but the

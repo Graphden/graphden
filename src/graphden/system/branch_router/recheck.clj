@@ -180,16 +180,19 @@
                             (let [rows (sp/read-entities (:storage branch-ctx) :fn fn-ids)]
                               (filterv #(some? (:name (get rows %))) fn-ids)))
            {reader :read imported-deps :reverse-deps projected :projected} (input-reader branch-ctx projection-ids)
+           ;; An empty installation still has authored inputs. Only the
+           ;; optional browser projection depends on an installed catalog.
+           stock (:fns (source/installed-catalog branch-ctx))
+           record! (fn [id]
+                     (when-not (or (contains? projected id) (contains? stock id))
+                       (call-with-read-snapshot
+                         (:storage branch-ctx)
+                         (fn [snapshot]
+                           (type-check/record-input-signature!
+                             (assoc branch-ctx :storage snapshot) id (:namespace-paths options))))))
            options (cond-> options
-                     reader (assoc :input-source reader
-                                   ;; Check the exact authorized browser projection when present. Its
-                                   ;; signature must carry the checker provenance used by the next edit.
-                                   :record-structured! #(when-not (or (contains? projected %)
-                                                                      (contains? (:fns (source/installed-catalog branch-ctx)) %))
-                                                          (call-with-read-snapshot
-                                                            (:storage branch-ctx)
-                                                            (fn [snapshot]
-                                                              (type-check/record-input-signature! (assoc branch-ctx :storage snapshot) % (:namespace-paths options)))))))
+                     (:storage branch-ctx) (assoc :record-structured! record!)
+                     reader (assoc :input-source reader))
            summary (when (:collect-outcomes? options)
                      (atom {:checked-count 0 :diagnostic-count 0 :exception-count 0 :issues []}))
            {:keys [ordered cyclic]}
@@ -201,10 +204,8 @@
                    {:branch-id branch-id :cycle-fn-ids cyclic}))
        (doseq [id ordered]
          (try
-           (let [result (if options
-                          (type-check/type-check-fn-after-mutation!
-                            (:storage branch-ctx) id (dissoc options :preserve-order? :collect-outcomes? ::import-snapshot?))
-                          (type-check/type-check-fn-after-mutation! (:storage branch-ctx) id))]
+           (let [result (type-check/type-check-fn-after-mutation!
+                          (:storage branch-ctx) id (dissoc options :preserve-order? :collect-outcomes? ::import-snapshot?))]
              (record-check-outcome! summary id result nil))
            (catch Exception error
              (record-check-outcome! summary id nil error)

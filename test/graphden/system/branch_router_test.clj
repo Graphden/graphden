@@ -26,7 +26,6 @@
     [graphden.executor.context :as ctx]
     [graphden.executor.interface :as exec]
     [graphden.executor.prepared-ring :as prepared]
-    [graphden.executor.registry.core :as registry]
     [graphden.executor.test-setup :as setup]
     [graphden.packages.owned :as owned]
     [graphden.packages.records :as records]
@@ -854,8 +853,7 @@
                   base (setup/create-base-fn! vstorage "rchk-base" :int)
                   slot (setup/create-slot! vstorage "n" :int)
                   _ (setup/attach-slot! vstorage (:id base) (:id slot) 0)
-                  _ (registry/record-rich-types-raw!
-                      :rchk-base {:return :int :args {:n :int} :effects #{}})
+                  natives (setup/native-implementation! base {:n :int} :int (fn [{:keys [n]}] (inc n)))
                   ;; EDITOR-authored: random id ≠ deterministic derivation.
                   broken (setup/create-derived! vstorage
                                                 {:id (random-uuid)
@@ -891,15 +889,15 @@
                                (deliver completed true))))
                 (try
                   (br-recheck/schedule-user-fn-recheck!
-                    {:storage vstorage :type-recheck-state state} branch-id)
+                    {:storage vstorage :base-fns natives :type-recheck-state state} branch-id)
                   (is (true? (deref completed 10000 ::timeout))
                       "the common restart worker finishes its exact user set")
                   (finally (remove-watch state ::completed))))
-              (is (seq (diag/errors-for-fn branch-id (:id broken)))
+              (is (= [:type-mismatch] (mapv :reason (diag/errors-for-fn branch-id (:id broken))))
                   "editor-authored broken fn re-recorded by the ctx-build recheck")
               (is (nil? (diag/errors-for-fn branch-id det-id))
                   "actual package-owned id skipped — the boot sweep owns it")
-              (is (seq (diag/errors-for-fn branch-id personal-id))
+              (is (= [:type-mismatch] (mapv :reason (diag/errors-for-fn branch-id personal-id)))
                   "deterministic personal copy is rechecked after restart"))
             (finally (sp/close (vs/unwrap vstorage)))))))))
 

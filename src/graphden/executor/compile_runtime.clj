@@ -1014,14 +1014,13 @@
                           (deps/forward-closure forward-deps [root-fn-id]))))]
        (when (seq cell)
          (if compile-cell
-           (let [owners (filterv #(:input-type-fn-id (get fns-map %)) cell)
-                 compiled (compile-cell ctx storage owners)]
+           (let [invoke (compile-cell ctx storage root-fn-id)]
              (swap! holder
                     (fn [current]
-                      (when-not (and (get compiled root-fn-id)
+                      (when-not (and invoke
                                      (= epoch (some-> (:invalidation-count ctx) deref)))
                         (throw (ex-info "Cell changed while compiling" {:type :execution-error/stale-cell})))
-                      (merge current compiled))))
+                      (assoc current root-fn-id invoke))))
            (swap! holder (fn [current] (compile-registry ctx lookups (or current {}) cell))))
          (prime-graph-cache-if-current! ctx graph epoch)
          (prime-compile-deps! ctx lookups (vec cell))
@@ -1066,8 +1065,8 @@
 (defn cell-held?
   "Is `fn-id` currently servable on THIS executor? Runtime membership at CELL
    granularity (docs/FLEET_RFC.md §6.2): a fn is held iff it's in the compiled
-   registry — `load-cell!` puts a cell's whole closure there, `evict-cell!`
-   removes what nothing else needs. The fleet generalisation of `org-in-shard?`
+   registry. Loading a cell publishes its root entry point with its compiled
+   dependencies. Eviction removes what nothing else needs. The fleet generalisation of `org-in-shard?`
    (which answers the same question at whole-org granularity for the static
    shard): a non-fleet executor compiles its whole shard, so `cell-held?` is
    true for every shard fn; a fleet executor holds only the cells it loaded.

@@ -93,16 +93,16 @@
 
 
 (defn- compile-cell
-  [ctx storage owners]
+  [ctx storage root]
+  ;; The checked program closes over the whole dependency graph. Nested
+  ;; callbacks can depend on cells supplied only at their use site. Giving
+  ;; each dependency an independent entry point would lose that context.
   (source/with-context-snapshot
     ctx storage
     (fn [snapshot authorize!]
-      (into {}
-            (map (fn [id]
-                   (let [frozen (view/collect snapshot id authorize!)
-                         program (compile/compile-boot-stored (:base-fns ctx) frozen id)]
-                     [id (:invoke program)])))
-            owners))))
+      (let [frozen (view/collect snapshot root authorize!)
+            program (compile/compile-boot-stored (:base-fns ctx) frozen root)]
+        (:invoke program)))))
 
 
 (defn load-cell!

@@ -107,6 +107,13 @@
       (command/load-cell! ctx (:id root))
       (command/load-cell! ctx (:id other))
 
+      (testing "a dependency becomes a callable entry only through its own load"
+        (is (not (cr/cell-held? ctx (:id base))))
+        (is (= 42 (cr/execute ctx (:id root) {})))
+        (command/load-cell! ctx (:id base))
+        (is (cr/cell-held? ctx (:id base)))
+        (is (empty? (cr/evict-cell! ctx (:id base))) "both roots still require this dependency"))
+
       (testing "evicting one root drops it but keeps the base-fn the other still needs"
         (let [evicted (cr/evict-cell! ctx (:id root))]
           (is (contains? evicted (:id root)) "the evicted root itself is dropped")

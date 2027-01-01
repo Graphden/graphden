@@ -1,5 +1,5 @@
 (ns graphden.input.core
-  "Pure structured-input binding algebra. Not yet a production execution path.
+  "Pure structured-input binding algebra.
 
    Contracts carry rich :type values unchanged, with ordered :fields describing
    record structure and stable field identities. Optionality belongs to fields,
@@ -146,6 +146,37 @@
           (binding-entries contract scope [] expression)))
 
 
+(defn- enclosing-addresses
+  [[scope path]]
+  (for [n (range (count path))] [scope (subvec path 0 n)]))
+
+
+(defn- index-binding
+  [[identities parents] [scope :as address] entry]
+  [(conj identities [scope (:binding-id entry)])
+   (into parents (enclosing-addresses address))])
+
+
+(defn- merge-indexed
+  [left right]
+  ;; Each incoming address checks its ancestors and the set of occupied
+  ;; descendants. No scan of siblings or unrelated invocation scopes.
+  (let [index (reduce-kv index-binding [#{} #{}] left)]
+    (first
+      (reduce-kv
+        (fn [[bindings [identities parents :as idx] :as state] [scope path :as address] entry]
+          (cond
+            (= entry (get bindings address)) state
+            (contains? identities [scope (:binding-id entry)])
+            (reject! :binding-identity-conflict {:scope scope :path path})
+            (or (contains? bindings address)
+                (contains? parents address)
+                (some #(contains? bindings %) (enclosing-addresses address)))
+            (reject! :occupied {:scope scope :path path})
+            :else [(assoc bindings address entry) (index-binding idx address entry)]))
+        [left index] right))))
+
+
 (defn merge-bindings
   "Join inherited binding sets. Only the SAME binding identity and contents
    at the SAME address deduplicate (MI diamond). Independent equal bindings
@@ -153,7 +184,9 @@
    scopes without changing its binding IDs. Unlike user bind-input, a diamond
    join is idempotent."
   [left right]
-  (reduce #(insert-binding %1 %2 true) left right))
+  (if (next right)
+    (merge-indexed left right)
+    (reduce #(insert-binding %1 %2 true) left right)))
 
 
 (defn- scoped-bindings

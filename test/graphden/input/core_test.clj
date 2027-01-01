@@ -96,6 +96,19 @@
     (is (= :binding-identity-conflict (error-code #(input/merge-bindings left moved))))))
 
 
+(deftest bulk-merge-checks-identities-and-enclosing-paths-per-occurrence
+  (let [left {[:a [:x :y]] {:binding-id 1}}
+        independent {[:b []] {:binding-id 1}}
+        combine #(input/merge-bindings left (merge independent %))]
+    (is (= (merge left independent) (combine left)))
+    (doseq [path [[] [:x] [:x :y] [:x :y :z]]]
+      (is (= :occupied (error-code #(combine {[:a path] {:binding-id 2}})))))
+    (is (= :binding-identity-conflict (error-code #(combine {[:a [:z]] {:binding-id 1}}))))
+    (is (= :occupied (error-code #(combine {[:b [:x]] {:binding-id 2}}))))
+    (is (= :binding-identity-conflict
+           (error-code #(combine {[:a [:x :y]] {:binding-id 1 :expression :changed}}))))))
+
+
 (deftest failed-batch-does-not-mutate-previous-bindings-test
   (let [before (input/bind-input contract {} :root
                                  (partial-record {:sender (partial-record {:name (literal :old "Alice")})}))

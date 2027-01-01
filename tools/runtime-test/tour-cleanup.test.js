@@ -72,9 +72,6 @@ function makeCtx(world) {
     } else if (method === 'GET' && url.startsWith('/api/entities/fn/')) {
       payload = w.fns.find(fn => fn.id === url.split('/').at(-1));
       if (!payload && !refusal) { status = 404; payload = {error: 'function-not-found'}; }
-    } else if (url.includes('scope=search')) {
-      const q = decodeURIComponent(url.split('q=')[1] || '');
-      payload = {fns: w.fns.filter((f) => f.name === q)};
     } else if (url.includes('scope=subtree')) {
       const id = decodeURIComponent(url.split('root-id=')[1]);
       payload = {fns: w.fns.filter(fn => fn.id === id)};
@@ -261,7 +258,7 @@ const tests = [
       fns: [FN('tutorial-a')],
       refuse: (m, u) => m === 'DELETE' && u.includes('/fn/'),
     });
-    const failed = await ctx._tourDeleteFns([{type: 'fn', name: 'tutorial-a'}]);
+    const failed = await ctx._tourDeleteFns([{type: 'fn', ...FN('tutorial-a')}]);
     assert(failed.length === 1 && failed[0].name === 'tutorial-a',
            'the 409 lands in the failure list (got: ' + JSON.stringify(failed) + ')');
   }),
@@ -271,7 +268,7 @@ const tests = [
       fns: [FN('tutorial-a')],
       refuse: (m, u) => (m === 'DELETE' && u.includes('/fn/') ? 'throw' : false),
     });
-    const failed = await ctx._tourDeleteFns([{type: 'fn', name: 'tutorial-a'}]);
+    const failed = await ctx._tourDeleteFns([{type: 'fn', ...FN('tutorial-a')}]);
     assert(failed.length === 1, 'a thrown fetch is a failure, not a silent pass');
   }),
 
@@ -283,7 +280,7 @@ const tests = [
       fns: [FN('tutorial-a')],
       refuse: (m, u) => (m === 'DELETE' && u.includes('/fn/') ? (++seen === 1) : false),
     });
-    const failed = await ctx._tourDeleteFns([{type: 'fn', name: 'tutorial-a'}]);
+    const failed = await ctx._tourDeleteFns([{type: 'fn', ...FN('tutorial-a')}]);
     assert(failed.length === 0, 'the second attempt succeeded, so nothing is reported');
     assert(calls.filter((c) => c.startsWith('DELETE /api/entities/fn/')).length === 2,
            'and it really was attempted twice');
@@ -291,8 +288,8 @@ const tests = [
 
   test('fns delete NEWEST first — the server refuses a fn still referenced', async () => {
     const {ctx, calls} = makeCtx({fns: [FN('tutorial-cell'), FN('tutorial-bump')]});
-    await ctx._tourDeleteFns([{type: 'fn', name: 'tutorial-cell'},
-                              {type: 'fn', name: 'tutorial-bump'}]);
+    await ctx._tourDeleteFns([{type: 'fn', ...FN('tutorial-cell')},
+                              {type: 'fn', ...FN('tutorial-bump')}]);
     const order = calls.filter((c) => c.startsWith('DELETE /api/entities/fn/'));
     assert(order[0].endsWith('id-tutorial-bump') && order[1].endsWith('id-tutorial-cell'),
            'the LAST-created fn goes first (got: ' + order.join(' | ') + ')');
@@ -312,7 +309,7 @@ const tests = [
         return false;
       },
     });
-    const failed = await ctx._tourDeleteFns(names.map((name) => ({type: 'fn', name})));
+    const failed = await ctx._tourDeleteFns(names.map((name) => ({type: 'fn', ...FN(name)})));
     assert(failed.length === 0 && alive.size === 0, 'all three dependency levels are deleted');
     assert(calls.filter((c) => c.startsWith('DELETE')).length === 6,
       'cleanup continues only while previous removals unblock another level');
@@ -322,21 +319,29 @@ const tests = [
     for (const refusal of [503, 'throw']) {
       const {ctx} = makeCtx({refuse: () => refusal});
       ctx._tourFindFn = () => null;
-      const created = [{type: 'fn', name: 'unresolved'}];
+      const created = [{type: 'fn', ...FN('unresolved')}];
       assert((await ctx._tourSurvivors(created)).length === 1,
-        'an unavailable search does not hide the function');
+        'an unavailable lookup does not hide the function');
       assert((await ctx._tourDeleteFns(created)).length === 1,
-        'an unavailable search is not evidence of deletion');
+        'an unavailable lookup is not evidence of deletion');
     }
+  }),
+
+  test('a name alone cannot authorize deletion of an existing function', async () => {
+    const {ctx, calls} = makeCtx({fns: [FN('same-name')]});
+    const receipt = {type: 'fn', name: 'same-name'};
+    assert((await ctx._tourSurvivors([receipt]))[0] === receipt, 'keep the incomplete receipt');
+    assert((await ctx._tourDeleteFns([receipt]))[0] === receipt, 'report unresolved ownership');
+    assert(!calls.length, 'never search or delete a namesake');
   }),
 
   test('a fn absent from the client is resolved through the server', async () => {
     // `_tourFindFn` is lexical — the client holds only the selected subtree.
     const {ctx, calls} = makeCtx({fns: [FN('tutorial-a')]});
     ctx._tourFindFn = () => null;
-    await ctx._tourDeleteFns([{type: 'fn', name: 'tutorial-a'}]);
-    assert(calls.some((c) => c.includes('scope=search&q=tutorial-a')),
-           'the search endpoint decides whether it exists');
+    await ctx._tourDeleteFns([{type: 'fn', ...FN('tutorial-a')}]);
+    assert(calls.some((c) => c === 'GET /api/entities/fn/id-tutorial-a'),
+           'the recorded identity decides whether it exists');
     assert(calls.some((c) => c === 'DELETE /api/entities/fn/id-tutorial-a'),
            'and it is deleted even though the client never held it');
   }),
@@ -346,7 +351,7 @@ const tests = [
     ctx.selectedFnId = 'id-selected';
     let clears = 0;
     ctx.gdClearSelection = () => {clears++; ctx.selectedFnId = null;};
-    const result = await ctx._tourDeleteCreated([{type: 'fn', name: 'selected'}]);
+    const result = await ctx._tourDeleteCreated([{type: 'fn', ...FN('selected')}]);
     assert(result.failed.length === 0 && clears === 1 && ctx.selectedFnId === null,
       'authoritative success uses the shared empty-canvas/inspector mechanism');
     for (const refusal of [true, 403, 'throw']) {
@@ -354,7 +359,7 @@ const tests = [
       rejected.ctx.selectedFnId = 'id-selected';
       let rejectedClears = 0;
       rejected.ctx.gdClearSelection = () => {rejectedClears++;};
-      const failed = await rejected.ctx._tourDeleteCreated([{type: 'fn', name: 'selected'}]);
+      const failed = await rejected.ctx._tourDeleteCreated([{type: 'fn', ...FN('selected')}]);
       assert(failed.failed.length === 1 && rejected.ctx.selectedFnId === 'id-selected' && rejectedClears === 0,
         'failed/inaccessible deletion preserves selection: ' + refusal);
     }
@@ -362,13 +367,13 @@ const tests = [
     surviving.ctx.selectedFnId = 'id-survivor';
     let survivingClears = 0;
     surviving.ctx.gdClearSelection = () => {survivingClears++;};
-    assert((await surviving.ctx._tourDeleteCreated([{type: 'fn', name: 'created'}])).failed.length === 0
+    assert((await surviving.ctx._tourDeleteCreated([{type: 'fn', ...FN('created')}])).failed.length === 0
       && surviving.ctx.selectedFnId === 'id-survivor' && survivingClears === 0, 'other surviving selection stays selected');
     const missing = makeCtx({refuse: () => 403});
     missing.ctx.selectedFnId = 'id-selected';
     let missingClears = 0;
     missing.ctx.gdClearSelection = () => {missingClears++;};
-    await missing.ctx._tourDeleteCreated([{type: 'fn', name: 'selected'}]);
+    await missing.ctx._tourDeleteCreated([{type: 'fn', ...FN('selected')}]);
     assert(missing.ctx.selectedFnId === 'id-selected' && missingClears === 0, 'inaccessible lookup cannot clear selection');
   }),
 
@@ -465,6 +470,24 @@ const tests = [
     assert(!calls.some(c => c.includes('DELETE /api/entities/fn/')), 'never delete another edit merely because it is inside a created namespace');
   }),
 
+  test('namespace cleanup shares one tree read and deletes children first', async () => {
+    const parent = NS('parent', 'space');
+    const child = {...NS('child', 'nested'), 'parent-id': parent.id};
+    for (const status of [200, 503]) {
+      const {ctx, calls} = makeCtx({namespaces: [parent, child],
+        refuse: method => method === 'GET' && status !== 200 && status});
+      const failed = await ctx._tourDeleteNamespaces([parent, child]);
+      assert(calls.filter(c => c.includes('scope=tree')).length === 1, 'one lookup per cleanup pass');
+      const removals = calls.filter(c => c.startsWith('DELETE'));
+      if (status === 200) {
+        assert(!failed.length && removals.join() === 'DELETE /api/entities/ns/child,DELETE /api/entities/ns/parent',
+          'each identity is deleted in dependency order');
+      } else {
+        assert(failed.length === 2 && !removals.length, 'failed lookup retains the whole set');
+      }
+    }
+  }),
+
   test('a refused namespace delete is reported', async () => {
     const created = [NS('ns-1', 'mycorp')];
     const {ctx} = makeCtx({
@@ -496,7 +519,7 @@ const tests = [
     });
     const out = await ctx._tourSurvivors([
       {type: 'branch', name: 'tutorial-17'},
-      {type: 'fn', name: 'greet'},
+      {type: 'fn', ...FN('greet')},
       {type: 'ns', name: 'mycorp'},
       {type: 'package-version', name: 'mycorp-hello'},
     ]);
@@ -507,7 +530,7 @@ const tests = [
   test('survivors: what is already gone is not offered', async () => {
     const {ctx} = makeCtx({});
     const out = await ctx._tourSurvivors([
-      {type: 'fn', name: 'greet'},
+      {type: 'fn', ...FN('greet')},
       {type: 'ns', name: 'mycorp'},
       PV(),
     ]);
@@ -530,7 +553,7 @@ const tests = [
     // nothing and reporting "Tutorial items deleted". Reproduced on the stack
     // (600ms poll vs a ~1.5s read); the engine now stops the poll first AND
     // hands the list over, so this module never reads tour state at all.
-    const created = [{type: 'fn', name: 'tutorial-a'}];
+    const created = [{type: 'fn', ...FN('tutorial-a')}];
     const {ctx, calls} = makeCtx({fns: [FN('tutorial-a')]});
     assert(typeof ctx._tourState === 'undefined',
            'the module does not read tour state (it is not even defined here)');

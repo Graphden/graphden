@@ -27,12 +27,12 @@ const name = 'created-' + suffix;
     await page.goto(BASE + '/#' + nsName + '.' + name);
     await page.waitForFunction(id => selectedFnId === id && graph.nodes.size > 0, created.id,
       {timeout: 120000});
-    await page.evaluate(async createdName => {
+    await page.evaluate(async row => {
       await _tourFetchLessons();
       _tourState = {lessonId: '18', step: 0, principal: _tourSessionPrincipal(),
-        created: [{type: 'fn', name: createdName}]};
+        created: [{type: 'fn', id: row.id, name: row.name, 'namespace-id': row['namespace-id'] ?? null}]};
       await _tourEnd();
-    }, name);
+    }, created);
     await page.getByRole('button', {name: 'Delete them', exact: true}).click();
     await page.waitForSelector('#gd-tour-pop', {state: 'detached', timeout: 60000});
     await page.waitForFunction(() => selectedFnId === null && graph.nodes.size === 0,

@@ -62,8 +62,7 @@ async function _tourSurvivors(created) {
       // a row missing from this report is never offered for deletion.
       case 'fn':
         try {
-          if (c.id ? await _tourFnIdForCreation(c)
-            : _tourFindFn(c.name) || await _tourFnIdByName(c.name)) out.push(c);
+          if (await _tourFnIdForCreation(c)) out.push(c);
         } catch (_) { out.push(c); }
         break;
       case 'ns':
@@ -184,21 +183,9 @@ async function _tourDeleteOwnedBranch(created) {
   } catch (_) { return false; }
 }
 
-// Resolve through the SEARCH endpoint, not the lexical graph: the client only
-// holds the SELECTED fn's subtree, so a fn the lesson created earlier can be
-// absent from it by cleanup time — and an absent row reads as "already gone",
-// which is how the first fn of every chain used to survive.
-async function _tourFnIdByName(name, options) {
-  const r = await authFetch(API.api_graph_entities
-    + '?scope=search&q=' + encodeURIComponent(name), options);
-  if (!r.ok) throw new Error('Function lookup failed');
-  const payload = await r.json();
-  if (!Array.isArray(payload.fns)) throw new Error('Invalid function lookup response');
-  return payload.fns.find((f) => f.name === name)?.id || null;
-}
-
 async function _tourFnIdForCreation(created, options) {
-  if (!created.id) return _tourFnIdByName(created.name, options);
+  // A name is not proof of ownership, even if it is currently unique.
+  if (!created.id) throw new Error('Missing function identity; keep it for manual review.');
   const response = await authFetch(API.api_entities_type_id('fn', created.id), {...options, cache: 'no-store'});
   if (response.status === 404) {
     const failure = await response.json().catch(() => null);
@@ -462,6 +449,7 @@ function _tourMatchingNamespace(created, index) {
 
 async function _tourDeleteNamespaces(created, options) {
   const failed = [];
+  let namespaces;
   // Child namespaces first. A refused nonempty namespace is retained; never
   // clear arbitrary contents that another edit may have added since creation.
   for (const entry of created.filter(row => row.type === 'ns').reverse()) {
@@ -469,7 +457,8 @@ async function _tourDeleteNamespaces(created, options) {
       failed.push(entry); continue;
     }
     try {
-      if (!_tourMatchingNamespace(entry, await _tourNamespaceIndex(options))) continue;
+      namespaces ??= _tourNamespaceIndex(options);
+      if (!_tourMatchingNamespace(entry, await namespaces)) continue;
       if (!await _tourDeleted(() => options
         ? authFetch(API.api_entities_type_id('ns', entry.id), {...options, method: 'DELETE'})
         : authMutate('DELETE', API.api_entities_type_id('ns', entry.id)))) failed.push(entry);

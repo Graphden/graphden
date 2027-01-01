@@ -31,12 +31,12 @@ const search = (name) => branchApi('GET', '/api/graph/entities?scope=search&q=' 
       {'X-Graphden-Branch': branch});
     // Start at the end-dialog seam with one ledger entry. The other graph
     // represents work the reader kept outside this lesson and must survive.
-    await page.evaluate(async (name) => {
+    await page.evaluate(async (row) => {
       await _tourFetchLessons();
       _tourState = {lessonId: '18', step: 0, principal: _tourSessionPrincipal(),
-        created: [{type: 'fn', name}]};
+        created: [{type: 'fn', id: row.id, name: row.name, 'namespace-id': row['namespace-id'] ?? null}]};
       await _tourEnd();
-    }, ownedName);
+    }, owned);
     await page.getByRole('button', {name: 'Delete them', exact: true}).click();
     await page.waitForFunction((name) => document.body.textContent.includes('Kept: fn “' + name),
       ownedName, {timeout: 60000});

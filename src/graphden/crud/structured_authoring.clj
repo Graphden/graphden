@@ -152,6 +152,21 @@
       (get-in frozen [:fns parent :input-type-fn-id]))))
 
 
+(defn inherited-input-change
+  "Only a plain extension borrows its contract from the parent. Removing
+   the final edge restores an empty declaration. Never replace local types."
+  [ctx storage frozen {:keys [id parent-ids input-type-fn-id] :as target} parents]
+  (if-let [initial (first-parent-input ctx storage frozen target parents)]
+    {:input-type-fn-id initial}
+    (when (and (seq parent-ids) (not (next parents))
+               (editable-input? storage frozen id)
+               (not-any? target [:return-type-fn-id :base-fn-id :element-fn-id :constraint :anonymous-hash])
+               (not= input-type-fn-id (get-in frozen [:fns (first parents) :input-type-fn-id]))
+               (extension-contract? ctx frozen id)
+               (or (empty? parents) (extendable? ctx frozen (first parents) nil)))
+      {:input-type-fn-id (get-in frozen [:fns (first parents) :input-type-fn-id])})))
+
+
 (defn structured-parents?
   [storage parents]
   (when (seq parents)

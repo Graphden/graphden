@@ -776,3 +776,34 @@
     (exercise-optional! origin handler token storage ctx app)
     (publish!)
     (is (= before (snapshot)))))
+
+
+(deftest reparent-borrowed-input
+  (let [{:keys [origin token storage]} *application*
+        add (ids/fn-id "core.arithmetic" :add)
+        mul (ids/fn-id "core.arithmetic" :mul)
+        name (str "switch-" (random-uuid))
+        created (extend-native origin token name add)
+        child (:id (first (sp/query-entities storage :fn {:name name})))
+        post (fn [phase data]
+               (let [response (request origin token :post (str "/api/inheritance/" phase)
+                                       {:content-type "application/json" :body (json/generate-string data)})]
+                 (json/parse-string (:body response) true)))
+        preview (fn [parents]
+                  (post "preview" {:action "reparent" :kind "parent-edge" :target-fn-id child :parent-ids parents}))]
+    (is (= 200 (:status created)))
+    (is (uuid? child))
+    (doseq [parents [[mul] [] [add]]]
+      (let [proposal (preview parents)]
+        (is (:allowed proposal) (pr-str (select-keys proposal [:type :reason :error])))
+        (when (:allowed proposal)
+          (let [result (post "apply" (assoc (:request proposal)
+                                            :expected-state (:expected-state proposal)
+                                            :accepted-orphan-binding-ids []))
+                saved (sp/read-entity storage :fn child)]
+            (is (:ok result) (pr-str (select-keys result [:type :error])))
+            (is (= parents (vec (:parent-ids saved))))
+            (is (= (when-let [id (first parents)] (:input-type-fn-id (sp/read-entity storage :fn id)))
+                   (:input-type-fn-id saved)))))))
+    (is (= 200 (:status (extend-native origin token (str name "-child") child))))
+    (is (false? (:allowed (preview []))) "A live descendant prevents detaching its input")))

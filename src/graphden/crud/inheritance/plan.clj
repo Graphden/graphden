@@ -174,9 +174,9 @@
   (let [variation? (= "variation" (:action command))
         target-id (:id target)
         frozen (snap/collect storage (cond-> (conj (vec (:parent-ids command)) target-id) source (conj (:id source))))
-        initial-input (when (= "reparent" (:action command))
-                        (authoring/first-parent-input ctx storage frozen target (:parent-ids command)))
-        _ (when-not (or initial-input (authoring/editable-input? storage frozen target-id))
+        input-change (when (= "reparent" (:action command))
+                       (authoring/inherited-input-change ctx storage frozen target (:parent-ids command)))
+        _ (when-not (or input-change (authoring/editable-input? storage frozen target-id))
             (reject! :authz/forbidden "The target is not editable"))
         selected (when (and variation? (= "own-ref" (:kind command))) (own-ref! frozen command))
         path (when variation?
@@ -190,7 +190,7 @@
                   (:parent-ids command))
         fn-change (when-not selected
                     (cond-> (assoc target :parent-ids parents)
-                      initial-input (assoc :input-type-fn-id initial-input)))
+                      input-change (merge input-change)))
         replacement (when selected (assoc selected :ref-fn-id (:proposed-fn-id command)))
         changes (cond-> (update-vals clones index-rows)
                   fn-change (update :fn assoc target-id fn-change)
@@ -199,7 +199,8 @@
                       (update :fns merge (:fn changes))
                       (update :bindings merge (:input-binding changes)))
         own (snap/own-bindings projected target-id)
-        orphans (check/orphans projected target-id own)
+        detached? (and input-change (empty? parents))
+        orphans (if detached? own (check/orphans projected target-id own))
         _ (when (and variation? (seq orphans))
             (reject! :inheritance/use-site-changed "The variation would disconnect a scoped expression"))
         removed (set (map :id orphans))
@@ -209,19 +210,21 @@
                   context/build-context)]
     {:command command :target target :source source :selected selected :replacement replacement
      :rows (snap/graph-rows frozen) :before frozen :after after
-     :initial-input initial-input :fn-change fn-change :changes changes :clones clones :orphans orphans
+     :input-change input-change :detached? detached? :fn-change fn-change :changes changes :clones clones :orphans orphans
      :projected (overlay/project storage changes {:input-binding removed})}))
 
 
 (defn- authorize-plan!
-  [storage {:keys [target selected fn-change clones orphans initial-input]}]
+  [storage {:keys [target selected fn-change clones orphans input-change]}]
   (when-let [reason (pkg/write-rejection storage :fn {:id (:id target)})]
     (reject! :inheritance/package-owned reason))
   (writer/assert-write-authorized! storage :fn (cond-> (select-keys fn-change [:parent-ids])
-                                                 initial-input (assoc :input-type-fn-id initial-input))
+                                                 input-change (merge input-change))
                                    (:id target))
-  (when initial-input
+  (when input-change
     (let [id (:id target)]
+      (when (seq (sp/query-ref-many-owners-batch storage :fn :parent-ids [id]))
+        (reject! :inheritance/invalid-input "A descendant still inherits this input"))
       (references/assert-unused! storage #{id})
       (when (or (seq (sp/query-entities storage :slot {:type-fn-id id}))
                 (some #(seq (sp/query-entities storage :fn {% id}))
@@ -240,13 +243,13 @@
 
 
 (defn- validate-plan!
-  [ctx {:keys [projected clones replacement fn-change target before after]}]
+  [ctx {:keys [projected clones replacement fn-change target before after detached?]}]
   (when fn-change (check-row! projected :fn fn-change))
   (doseq [[entity new-rows] clones row new-rows] (check-row! projected entity row))
   (when replacement (check-row! projected :input-binding replacement))
   (doseq [row (:fn clones)]
     (check/checked! ctx before after (:id row)))
-  (check/checked! ctx before after (:id target)))
+  (when-not detached? (check/checked! ctx before after (:id target))))
 
 
 (defn- project-descendants
@@ -308,8 +311,8 @@
       (let [plan (projected-plan ctx storage command target source)
             _ (authorize-plan! storage plan)
             _ (validate-plan! ctx plan)
-            before-slots (if (:initial-input plan) [] (check/effective-slots (:before plan) (:id target)))
-            after-slots (check/effective-slots (:after plan) (:id target))]
+            before-slots (if (and (:input-change plan) (empty? (:parent-ids target))) [] (check/effective-slots (:before plan) (:id target)))
+            after-slots (if (:detached? plan) [] (check/effective-slots (:after plan) (:id target)))]
         (assoc plan :model (assoc model :allowed true
                                   :effective-slots after-slots
                                   :slot-impact (slot-impact before-slots after-slots)

@@ -4,13 +4,17 @@ const { chromium } = require('playwright');
 const { assert, newContext, api, getEntities, deleteFnByName } =
   require('./edit-test-helpers');
 
-const TEST_NAME = 'test-edit-phase5';
+const TEST_NAME = 'sequence-' + require('node:crypto').randomUUID();
 
 (async () => {
   const { browser, page } = await newContext(chromium, {boot: false});
   console.log('Phase 5 — sequence edits and namespace moves');
+  let namespace;
   try {
-    await deleteFnByName(page, TEST_NAME);
+    const name = 'move-' + TEST_NAME;
+    await api(page, 'POST', '/api/entities/ns', new URLSearchParams({name}).toString());
+    namespace = (await api(page, 'GET', '/api/graph/entities?scope=tree')).namespaces.find(row => row.name === name);
+    assert(namespace, 'owned namespace created');
 
     const ents = await getEntities(page, 'add');
     const add = ents.fns.find(f => f.name === 'add');
@@ -28,7 +32,7 @@ const TEST_NAME = 'test-edit-phase5';
       const verb = binding ? 'Edit' : 'Bind';
       await page.getByRole('button', {name: verb + ' nums', exact: true}).click();
       const dialog = page.getByRole('dialog', {name: verb + ' nums', exact: true});
-      const control = dialog.getByRole('textbox', {name: 'Value for nums', exact: true});
+      const control = dialog.getByRole('textbox', {name: binding ? 'New value for nums' : 'Value for nums', exact: true});
       await control.fill(JSON.stringify(values));
       const {receipt} = await submitInputDialog(page, dialog, binding ? 'Save' : 'Bind', created.id, action);
       if (binding) assert(receipt['binding-id'] === binding, 'the edit retains its input identity');
@@ -44,98 +48,35 @@ const TEST_NAME = 'test-edit-phase5';
       {id: created.id, version: receipt['version-id']});
     }
 
-    // 6. namespace-move smoke. The bottom "ns:" strip moved into the
-    //    row-actions popover as a clickable `ns` badge — drive the
-    //    same code path via `enterNamespaceMoveEditMode` so we don't
-    //    depend on hover/popover timing. Verify both the set and the
-    //    clear-back-to-root directions.
-    const firstNsId = await page.evaluate(() => {
-      const ns = (graphData.namespaces || []).find(n => true);
-      return ns ? ns.id : null;
-    });
-    assert(firstNsId, 'at least one namespace exists in graphData');
-
-    // NOTE: fire-and-return — do NOT hold the evaluate open on a promise
-    // that resolves only after onPick's PUT completes. Under a loaded
-    // executor that PUT can take 20s+, and a page.evaluate promise held
-    // open that long dies with a phantom "Execution context was destroyed,
-    // most likely because of a navigation" even though CDP shows no
-    // navigation, no context-destroyed and no crash (reproduced 3/8 under
-    // load, 2026-07-18). The storage poll below is the real confirmation
-    // anyway, so the evaluate only needs to *dispatch* the pick.
-    const dispatchDeadline = Date.now() + 30000;
-    let setDispatched = false;
-    while (!setDispatched && Date.now() < dispatchDeadline) {
-      setDispatched = await page.evaluate(({ fnId, nsId }) => {
-        const fn = typeof lookups !== 'undefined' && lookups?.fnMap?.get(fnId);
-        if (!fn) return false;
-        const origOpen = openNamespacePicker;
-        // Stub the picker so we don't depend on popover anchoring.
-        openNamespacePicker = (opts) => {
-          origOpen && (openNamespacePicker = origOpen);
-          opts.onPick({ id: nsId });
-        };
-        enterNamespaceMoveEditMode(fn, document.body);
-        return true;
-      }, { fnId: created.id, nsId: firstNsId });
-      if (setDispatched) break;
-      await new Promise(r => setTimeout(r, 200));
+    await page.keyboard.press('Escape');
+    for (const destination of [namespace, null]) {
+      await page.waitForFunction(({id, old}) => gdGraphEditsReady()
+        && lookups.fnMap.has(id) && (lookups.fnMap.get(id)['namespace-id'] || null) === old,
+      {id: created.id, old: destination ? null : namespace.id});
+      const card = page.locator('.node-overlay[data-original-fn-id="' + created.id + '"]');
+      await card.locator('.ancestor-line[data-level="0"] button.more-actions-trigger').click();
+      await page.locator('.row-actions-popover [data-action="namespace-move"]').click();
+      await page.getByRole('button', {name: 'Move to another namespace…'}).click();
+      if (destination) await page.getByRole('combobox', {name: 'Filter namespaces'}).fill(destination.name);
+      const key = destination?.id || 'root';
+      const choice = page.locator('#ns-picker-list [data-ns-key="' + key + '"]');
+      await choice.waitFor({state: 'visible'});
+      const [response] = await Promise.all([
+        page.waitForResponse(r => r.request().method() === 'PUT'
+          && new URL(r.url()).pathname === '/api/entities/fn/' + created.id),
+        choice.click({timeout: 10000}),
+      ]);
+      assert(response.ok(), 'namespace change saved');
+      const graph = await getEntities(page, created.id);
+      const saved = graph.fns.find(row => row.id === created.id);
+      assert((saved['namespace-id'] || null) === (destination?.id || null), 'exact namespace persisted');
+      assert(saved['structured-input'].occupied.some(row => row['binding-id'] === binding),
+        'namespace move keeps the list binding');
     }
-    assert(setDispatched, 'ns-move (set) dispatched with fn present in lookups');
-    // Wait until the fn's namespace-id flips to the picked ns.
-    {
-      const deadline = Date.now() + 30000;
-      let moved = false;
-      while (Date.now() < deadline) {
-        const ns = (await getEntities(page, created.id)).fns
-          .find((f) => f.id === created.id)?.['namespace-id'];
-        if (ns === firstNsId) { moved = true; break; }
-        await new Promise((r) => setTimeout(r, 200));
-      }
-      if (!moved) throw new Error('ns-move never settled to ' + firstNsId);
-    }
-
-    const movedNs = (await getEntities(page, created.id)).fns.find(f => f.id === created.id)['namespace-id'];
-    assert(movedNs === firstNsId, 'fn now has the picked namespace-id');
-
-    // Same shape as the set-direction above — poll-and-dispatch in ONE
-    // evaluate, because onPick's success path fired another `initGraph()`
-    // rebuild and a separate wait would race it.
-    const clearDeadline = Date.now() + 30000;
-    let clearDispatched = false;
-    while (!clearDispatched && Date.now() < clearDeadline) {
-      clearDispatched = await page.evaluate((fnId) => {
-        const fn = typeof lookups !== 'undefined' && lookups?.fnMap?.get(fnId);
-        if (!fn) return false;
-        const origOpen = openNamespacePicker;
-        openNamespacePicker = (opts) => {
-          origOpen && (openNamespacePicker = origOpen);
-          opts.onPick({ id: null });
-        };
-        enterNamespaceMoveEditMode(fn, document.body);
-        return true;
-      }, created.id);
-      if (clearDispatched) break;
-      await new Promise(r => setTimeout(r, 200));
-    }
-    assert(clearDispatched, 'ns-move (clear) dispatched with fn present in lookups');
-    // Wait for the ns to clear back to root (null / undefined).
-    {
-      const deadline = Date.now() + 30000;
-      let cleared = false;
-      while (Date.now() < deadline) {
-        const ns = (await getEntities(page, created.id)).fns
-          .find((f) => f.id === created.id)?.['namespace-id'];
-        if (ns === null || ns === undefined) { cleared = true; break; }
-        await new Promise((r) => setTimeout(r, 200));
-      }
-      if (!cleared) throw new Error('ns never cleared back to root');
-    }
-
-    const backToRoot = (await getEntities(page, created.id)).fns.find(f => f.id === created.id)['namespace-id'];
-    assert(backToRoot === null || backToRoot === undefined, 'ns cleared back to root');
   } finally {
-    await deleteFnByName(page, TEST_NAME).catch(() => {});
+    await page.goto('about:blank');
+    await deleteFnByName(page, TEST_NAME);
+    if (namespace) await api(page, 'DELETE', '/api/entities/ns/' + namespace.id);
     await browser.close();
   }
   console.log('Phase 5 — PASS');

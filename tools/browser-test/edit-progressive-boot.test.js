@@ -12,6 +12,12 @@ const {assert, newContext, BASE} = require('./edit-test-helpers');
   let typesRequests = 0;
   let serviceRequests = 0;
   let nameHeld = false;
+  let namespaceId;
+  const resolvingName = request => {
+    const url = new URL(request.url());
+    return !!namespaceId && url.searchParams.get('scope') === 'namespace'
+      && url.searchParams.get('namespace-id') === namespaceId;
+  };
   let writes = 0;
   page.on('request', request => {
     if (/\/api\/entities\//.test(request.url()) && ['POST', 'PUT', 'DELETE'].includes(request.method())) writes++;
@@ -29,8 +35,7 @@ const {assert, newContext, BASE} = require('./edit-test-helpers');
     await route.fulfill({status: 200, contentType: 'application/json', body: '{"services":[{"id":"obsolete-service"}]}'});
   });
   await page.route('**/api/graph/entities?*', async route => {
-    const url = new URL(route.request().url());
-    if (url.searchParams.get('scope') === 'search' && url.searchParams.get('q') === 'add' && !nameHeld) {
+    if (resolvingName(route.request()) && !nameHeld) {
       nameHeld = true;
       await nameGate;
     }
@@ -46,10 +51,10 @@ const {assert, newContext, BASE} = require('./edit-test-helpers');
     await page.locator('#entity-list .ns-header').first().click();
     assert(await page.locator('#entity-list .ns-header').first().getAttribute('aria-expanded') !== wasExpanded,
       'namespace expansion works before metadata');
-    const nameArrived = page.waitForRequest(request => {
-      const url = new URL(request.url());
-      return url.searchParams.get('scope') === 'search' && url.searchParams.get('q') === 'add';
-    }, {timeout: 30000});
+    // Qualified names now share the namespace read instead of scanning the graph.
+    namespaceId = await page.evaluate(() => [...lookups.nsPathMap].find(([, path]) => path === 'core.arithmetic')?.[0]);
+    assert(namespaceId, 'the arithmetic namespace is visible');
+    const nameArrived = page.waitForRequest(resolvingName, {timeout: 30000});
     await page.evaluate(() => { window.__oldNavigation = selectFnByName('core.arithmetic/add'); });
     await nameArrived;
     await page.waitForFunction(() => document.getElementById('search-input'));

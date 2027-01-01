@@ -814,6 +814,36 @@
       (is (= 1 @reads)))))
 
 
+(deftest new-cohort-validates-all-owners-and-falls-back-on-incoming-links
+  (with-storage [base (base-storage)]
+    (let [v (vs/wrap-with-versioning base)
+          {:keys [owner user name input] :as seed} (seed! v)
+          other (:id (sp/create-entity v :fn {:name "other" :input-type-fn-id input}))
+          owners #{owner other}
+          branch (vs/current-branch-id v)
+          reads (atom 0)
+          read! input-storage/read-view
+          check! (fn [candidates]
+                   (with-redefs [input-storage/read-view (fn [storage b] (swap! reads inc) (read! storage b))]
+                     (input-edit/with-binding-transaction!
+                       v
+                       (fn [storage]
+                         (input-storage/with-creation-view
+                           storage branch owners candidates
+                           #(input-view/collect-roots storage owners (tenancy/browser-source-policy storage))
+                           #(input-storage/check-collisions! (vs/unwrap storage) branch :input-binding candidates))))))
+          rows [(literal seed [user name] "name")
+                (literal (assoc seed :owner other) [user name] "other")]]
+      (is (nil? (check! rows)))
+      (is (thrown? clojure.lang.ExceptionInfo (check! (conj rows (literal (assoc seed :owner other) [user] {})))))
+      (is (zero? @reads))
+      (let [caller (sp/create-entity v :fn {:name "caller" :input-type-fn-id input})]
+        (sp/create-entity v :input-binding {:fn-id (:id caller) :scope-path [] :target-path [user name]
+                                            :expression-kind "ref" :ref-fn-id other})
+        (is (nil? (check! rows)))
+        (is (= 1 @reads))))))
+
+
 (deftest locked-command-reuses-only-an-isolated-owners-complete-closure
   (with-storage [base (base-storage)]
     (let [v (vs/wrap-with-versioning base)

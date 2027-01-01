@@ -18,6 +18,7 @@
     [graphden.graph.metadata :as metadata]
     [graphden.graph.personal-home :as personal-home]
     [graphden.input.access :as access]
+    [graphden.input.read-view :as view]
     [graphden.input.storage :as inputs]
     [graphden.storage.graph-writer :as writer]
     [graphden.storage.protocol.core :as sp]
@@ -26,6 +27,7 @@
     [graphden.system.branch-router.recheck :as recheck]
     [graphden.tenancy.context :as tenancy]
     [graphden.versioning.storage.core :as versioned]
+    [graphden.versioning.storage.input :as invariant]
     [graphden.versioning.storage.resolution :as branch-resolution]))
 
 
@@ -72,6 +74,19 @@
                       :root-metadata selected :derive-policy? derive-policy?}))))
 
 
+(defn- creation-inputs
+  [storage owners bindings]
+  (let [targets (into owners (comp (mapcat (juxt :ref-fn-id :resolver-fn-id :type-override-fn-id))
+                                   (remove nil?)) bindings)]
+    (try
+      (view/collect-roots storage targets (tenancy/browser-source-policy storage))
+      (catch clojure.lang.ExceptionInfo error
+        ;; A whole cohort may exceed the single browser closure budget.
+        ;; Retain full branch validation when a bounded view is unavailable.
+        (when-not (= :stored-input-function-limit (:code (ex-data error)))
+          (throw error))))))
+
+
 (defn create-records!
   "Write only the already validated fresh cohort through decorated CRUD."
   [storage records]
@@ -83,7 +98,12 @@
     (cohort/create-declarations! storage groups)
     (when (seq bindings)
       (let [branch (versioned/current-branch-id storage)
-            write! #(sp/create-entities storage :input-binding bindings)
+            owners (into #{} (comp (filter :input-type-fn-id) (map :id)) (:fn groups))
+            write! (fn []
+                     (invariant/with-creation-view
+                       storage branch owners bindings
+                       #(creation-inputs storage owners bindings)
+                       #(sp/create-entities storage :input-binding bindings)))
             result (inputs/authorized-call storage {:operation :editor-bindings :phase :write :rows bindings}
                                            #(access/with-binding-creates branch bindings write!))]
         (when-not (= (mapv :id bindings) (mapv :id result)) (refuse! :write-refused))))

@@ -312,19 +312,34 @@
       (f))))
 
 
+(defn- isolated-cohort?
+  "All descendants must participate in the check. No stored edge outside
+   this fresh batch may traverse a changed owner, and no existing identity
+   may be updated through the create path."
+  [storage branch owners creates]
+  (let [ids (vec owners)]
+    (and (every? owners (sp/query-ref-many-owners-batch storage :fn :parent-ids ids))
+         (empty? (sp/read-entities storage :input-binding (vec creates)))
+         (every? #(empty? (res/resolve-all-entities storage :input-binding branch {% ids}))
+                 [:fn-id :ref-fn-id :resolver-fn-id]))))
+
+
 (defn- creation-view
   [storage branch candidates {:keys [owner creates collect connection]}]
-  (when (and creates (uuid? owner) (= branch (:branch *edit-view*))
-             (identical? connection (tx/datasource storage))
-             (= (count candidates) (count creates))
-             (= creates (set (map :id candidates)))
-             (every? #(and (= owner (:fn-id %)) (uuid? (:id %)) (not (:public-root %))) candidates)
-             (isolated-owner? storage branch owner))
-    (let [frozen (collect)]
-      (when (and (contains? (:fns frozen) owner)
-                 (not-any? #(contains? (:bindings frozen) %) creates)
-                 (not-any? callback-map/packed? (vals (:fns frozen))))
-        (select-keys frozen [:fns :fields :members :bindings])))))
+  (let [owners (if (set? owner) owner #{owner})]
+    (when (and creates (seq owners) (every? uuid? owners) (= branch (:branch *edit-view*))
+               (identical? connection (tx/datasource storage))
+               (= (count candidates) (count creates))
+               (= creates (set (map :id candidates)))
+               (every? #(and (owners (:fn-id %)) (uuid? (:id %)) (not (:public-root %))) candidates)
+               (if (set? owner)
+                 (isolated-cohort? storage branch owners creates)
+                 (isolated-owner? storage branch owner)))
+      (let [frozen (collect)]
+        (when (and (every? #(contains? (:fns frozen) %) owners)
+                   (not-any? #(contains? (:bindings frozen) %) creates)
+                   (not-any? callback-map/packed? (vals (:fns frozen))))
+          (select-keys frozen [:fns :fields :members :bindings]))))))
 
 
 (defn- candidate-view

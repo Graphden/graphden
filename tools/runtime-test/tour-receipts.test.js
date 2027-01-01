@@ -95,3 +95,24 @@ console.log('✓ tour-receipts: exact success, lost response, retry and principa
   assert.equal(ctx._tourState.created.includes(pending), true, 'confirmed older ownership survives rejection');
   console.log('✓ tour-receipts: proposed branch UUID, captured base and definite rejection');
 })().catch(error => {console.error(error); process.exitCode = 1;});
+
+(async () => {
+  const {ctx} = context();
+  ctx.installPopoverDismiss = () => {};
+  ctx.API = {api_types_record: '/record', api_types_list: '/list', api_entities_type: () => '/fn'};
+  vm.runInContext(fs.readFileSync(path.join(__dirname, '../../resources/packages/app/editor/editor-create-type.js'), 'utf8'), ctx);
+  for (const kind of ['record', 'list', 'refinement', 'union', 'variant']) {
+    const name = 'example-' + kind;
+    ctx._tourStep = () => ({creates: {type: 'fn', name}});
+    const id = 'returned-' + kind;
+    ctx.authFetch = async () => ({ok: true, json: async () => ({ok: true, id})});
+    ctx.authMutate = async () => ({ok: true, status: 201, headers: {get: key => key === 'X-Graphden-Created-Id' ? id : null}});
+    assert.equal(await ctx.postTypeCreate(kind, 'ns-id', name, {kind, body: {}}), id);
+    const row = ctx._tourState.created.at(-1);
+    assert.equal(row.receipt, 'created');
+    assert.equal(row.id, id);
+    assert.equal(row['namespace-id'], 'ns-id');
+    assert.equal(row['branch-id'], 'site-id');
+  }
+  console.log('✓ tour-receipts: type creation tracks the exact returned identity before reload');
+})().catch(error => {console.error(error); process.exitCode = 1;});

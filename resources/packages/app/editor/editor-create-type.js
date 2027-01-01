@@ -313,6 +313,13 @@ async function putTypeEdit(_kind, fnId, name, payload) {
 }
 
 async function postTypeCreate(_kind, parentNsId, name, payload) {
+  const ticket = window.gdTourBeginEntityCreation?.('fn', name, {'namespace-id': parentNsId || null});
+  const id = await createTypeRow(parentNsId, name, payload);
+  if (ticket) window.gdTourRecordCreatedId(ticket, id);
+  return id;
+}
+
+async function createTypeRow(parentNsId, name, payload) {
   const desc = payload.description || '';
   if (payload.kind === 'record') {
     return postRecordOrList(API.api_types_record, name, parentNsId,
@@ -349,7 +356,7 @@ async function postRecordOrList(url, name, parentNsId, extra) {
     body: JSON.stringify(body)
   });
   const data = await r.json().catch(() => ({ ok: false, error: 'HTTP ' + r.status }));
-  if (!data.ok) {
+  if (!r.ok || !data.ok) {
     throw new Error(data.error || ('HTTP ' + r.status));
   }
   return data.id;

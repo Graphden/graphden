@@ -36,9 +36,12 @@ function gdTourBeginEntityCreation(type, name, fields) {
 }
 
 function gdTourRecordEntityCreation(ticket, response) {
+  return !!response?.ok && gdTourRecordCreatedId(ticket, response.headers?.get('X-Graphden-Created-Id'));
+}
+
+function gdTourRecordCreatedId(ticket, id) {
   const entry = _tourReceiptEntry(ticket);
-  const id = response?.headers?.get('X-Graphden-Created-Id');
-  if (!entry || !response?.ok || !id) return false;
+  if (entry?.receipt !== 'pending' || typeof id !== 'string' || !id) return false;
   Object.assign(entry, {id, receipt: 'created'});
   _tourSaveState();
   return true;
@@ -282,7 +285,7 @@ if (typeof document !== 'undefined') {
   });
 }
 
-Object.assign(window, {gdTourBeginEntityCreation, gdTourRecordEntityCreation,
+Object.assign(window, {gdTourBeginEntityCreation, gdTourRecordEntityCreation, gdTourRecordCreatedId,
   gdTourBeginBranchCreation, gdTourRecordBranchReceipt, gdTourRejectBranchCreation,
   gdTourBeginPackagePublish, gdTourRecordPackagePublish,
   gdTourBeginPackageInstall, gdTourRecordPackageInstall});

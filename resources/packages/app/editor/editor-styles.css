@@ -3137,6 +3137,12 @@ textarea.value-form-hiccup {
   overflow-wrap: anywhere;
   unicode-bidi: isolate;
 }
+/* The canvas label normally preserves a single line. Inside the bounded
+   input panel it must preserve spaces while allowing the summary to wrap. */
+.structured-bound-value .gd-canvas-body-host .gd-canvas-values-label {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
 .type-inline-label {
   display: inline-block;
   margin-right: 4px;

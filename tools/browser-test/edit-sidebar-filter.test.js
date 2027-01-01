@@ -67,63 +67,36 @@ const {assert, newContext} = require('./edit-test-helpers');
     // ===================================================================
     // Phase B: search for "constantly" — matching entries stay.
     // ===================================================================
-    await page.fill('#search-input', 'constantly');
-    // Filter applies synchronously after the input event — wait until
-    // every visible entity-item carries "constantly" (case-insensitive)
-    // AND the count is ≥1 AND ≤ baseline (filter narrowed something).
-    await page.waitForFunction(
-      (b) => {
-        const items = Array.from(document.querySelectorAll('.entity-item'));
-        if (items.length < 1 || items.length > b) return false;
-        return items.every((el) => /constantly/i.test(el.textContent || ''));
-      },
-      baseline.entityCount,
-      {timeout: 5000, polling: 50});
-    const matched = await page.evaluate(() => {
-      const items = Array.from(document.querySelectorAll('.entity-item'));
-      return {
-        count: items.length,
-        allContainIdentity: items.every(
-          (el) => /constantly/i.test(el.textContent || '')),
-      };
-    });
-    assert(matched.count >= 1,
-           '"constantly" filter shows ≥ 1 match: ' + matched.count);
-    assert(matched.allContainIdentity,
-           'every visible entity-item contains "constantly"');
+    // Search is debounced and served remotely. An empty tree during loading
+    // is not proof of no matches, and the initial tree only has loaded leaves.
+    async function search(query) {
+      const result = page.waitForResponse(response => {
+        const url = new URL(response.url());
+        return url.pathname === '/api/graph/entities' && url.searchParams.get('scope') === 'search'
+          && url.searchParams.get('q') === query;
+      }, {timeout: 60000});
+      await page.fill('#search-input', query);
+      const response = await result;
+      assert(response.ok(), 'search succeeded for ' + query);
+      return (await response.json()).fns;
+    }
+    for (const query of ['constantly', 'CONSTANTLY']) {
+      const rows = await search(query);
+      assert(rows.some(row => row.name === 'constantly'), 'exact result for ' + query);
+      // Exact matches can also be pinned above their namespace.
+      await page.waitForFunction(ids => {
+        const items = Array.from(document.querySelectorAll('#entity-list .entity-item'));
+        const displayed = new Set(items.map(el => el.dataset.fnId));
+        return displayed.size === ids.length && ids.every(id => displayed.has(id))
+          && items.every(el => /constantly/i.test(el.textContent || ''));
+      }, rows.map(row => row.id), {timeout: 5000});
+    }
 
-    // ===================================================================
-    // Phase C: case-insensitive — same query in caps.
-    // ===================================================================
-    await page.fill('#search-input', 'IDENTITY');
-    // Same narrowing predicate — uppercase should match equivalently.
-    await page.waitForFunction(
-      (b) => {
-        const items = Array.from(document.querySelectorAll('.entity-item'));
-        if (items.length < 1 || items.length > b) return false;
-        return items.every((el) => /constantly/i.test(el.textContent || ''));
-      },
-      baseline.entityCount,
-      {timeout: 5000, polling: 50});
-    const caps = await page.evaluate(() =>
-      document.querySelectorAll('.entity-item').length);
-    assert(caps >= 1,
-           'uppercase query also matches (case-insensitive): ' + caps);
-
-    // ===================================================================
     // Phase D: no-match query.
-    // ===================================================================
-    await page.fill('#search-input',
-                    'zzz-no-such-fn-anywhere-' + Date.now());
-    // Wait until the list is empty.
-    await page.waitForFunction(
-      () => document.querySelectorAll('.entity-item').length === 0,
-      null,
-      {timeout: 5000, polling: 50});
-    const empty = await page.evaluate(() =>
-      document.querySelectorAll('.entity-item').length);
-    assert(empty === 0,
-           'no-match query empties the entity list: ' + empty);
+    const empty = await search('zzz-no-such-fn-anywhere-' + Date.now());
+    assert(empty.length === 0, 'server found no matching functions');
+    await page.getByText('No matches', {exact: true}).waitFor({timeout: 5000});
+    assert(await page.locator('.entity-item').count() === 0, 'no-match query empties the entity list');
 
     // ===================================================================
     // Phase E: clear input → full tree restored.

@@ -20,7 +20,7 @@
  "fn-defs" {:version 4, :steps "5e9c1e1472bac8c969a0f31fd4fd20615c97b109"}
  "free-arguments" {:version 4, :steps "260241f9791589925657920468611eb48679d345"}
  "grants" {:version 3, :steps "7b319a048fedb0932390bf3618f8f37e8f7b30c9"}
- "higher-order-functions" {:version 7, :steps "fb16c9b1c105daacaf3b3e65c9779f65dcb6ebb8"}
+ "higher-order-functions" {:version 7, :steps "daec067e341ac392396f344e3dd174ab97b1856e"}
  "htmx-fragments" {:version 4, :steps "203cc5bdbbb2ae65144f91dd49a27d16e976e5a2"}
  "independent-contact-records" {:version 2, :steps "3b1cdc8e7ad6b99d80a979bab3fcbe3748edd3cc"}
  "keyboard-and-accessibility" {:version 1, :steps "5123b5b08c78853a350e6fc34581d64d6ebab232"}

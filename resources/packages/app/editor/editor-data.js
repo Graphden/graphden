@@ -163,11 +163,6 @@ function buildLookups(data) {
       bindingByFnSlot.set(fnId + '|' + b['slot-id'], b);
     }
   });
-  // Flat {item-id -> item-row} index sits next to itemsByBinding so
-  // argRowFromNode can resolve an arg by `itemId` in O(1) — the
-  // previous code looped EVERY bindings' item array (O(N×M) per
-  // arg-overlay render).
-  const itemByItemId = new Map();
   const sortedItems = (data['list-items'] || []).slice()
     .sort((a, b) => (a.position || 0) - (b.position || 0));
   sortedItems.forEach(it => {
@@ -175,7 +170,6 @@ function buildLookups(data) {
     if (!bid) return;
     if (!itemsByBinding.has(bid)) itemsByBinding.set(bid, []);
     itemsByBinding.get(bid).push(it);
-    if (it.id) itemByItemId.set(it.id, it);
   });
 
   // Build namespace maps
@@ -239,7 +233,7 @@ function buildLookups(data) {
 
   return { fnMap,
            slotMap, fnSlotsByFn, slotByFnAndName, slotByFnSourceSlot, slotOwnerById,
-           bindingMap, bindingsByFn, bindingByFnSlot, itemsByBinding, itemByItemId,
+           bindingMap, bindingsByFn, bindingByFnSlot, itemsByBinding,
            nsMap, nsPathMap,
            fnUsedAsParent, fnUsedAsRef, nsHasChildNs, nsHasChildFn,
            nsTypeErrors, nsTypeCounts, nsFnCounts,

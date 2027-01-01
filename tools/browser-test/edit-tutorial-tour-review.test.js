@@ -14,7 +14,7 @@ const {assert, newContext, api} = require('./edit-test-helpers');
 const {
   NS_NAME, FN_NAME, hardCleanup, closeTourBrowser, waitTourTitle, settleTourRing, clickTourButton,
   filterAndSelect, extendViaRowActions, changeTourInput,
-  pickIncompatFnRef, pickAnyway, removeUseSiteBinding, waitClickable,
+  pickIncompatFnRef, pickAnyway, waitClickable,
   createBranchViaChip, switchBranchViaChip,
   appendSeqItemViaEdge, bindFnRefPlaceholder,
   createRootNamespace, createFnInNamespace, setParentViaStrip,

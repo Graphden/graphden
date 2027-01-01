@@ -30,6 +30,8 @@ async function selectCreatedLeaf(page, manifest, group, name) {
 }
 
 async function editOwnValue(page, fnId, slot, value) {
+  const tab = page.locator('#gd-inspector [data-insp-tab="bindings"]');
+  if (await tab.getAttribute('aria-selected') !== 'true') await tab.click();
   const group = page.locator('[data-inspector-inputs="' + fnId + '"]');
   const action = JSON.stringify(['edit', [slot]]);
   const button = group.locator('button[data-input-action=' + JSON.stringify(action) + ']');

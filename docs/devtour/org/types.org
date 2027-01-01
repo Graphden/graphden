@@ -27,13 +27,13 @@ Checks a proposed binding against the input descriptor. A partial record binds d
 :PROPERTIES:
 :CUSTOM_ID: types/remaining-input
 :FILE: src/graphden/input/core.clj
-:LINE: 191
+:LINE: 224
 :MINS: 1.6
 :END:
 
 Describes locally missing fields and occupancy while retaining original rich types and constraints. Optional fields remain bindable without preventing invocation; partially filling an optional record activates its required children. Reference dependencies are returned separately: no local missing fields does not prove the whole graph is ready.
 
-- source :: [[file:../../../src/graphden/input/core.clj::(defn remaining-input][src/graphden/input/core.clj:191]]
+- source :: [[file:../../../src/graphden/input/core.clj::(defn remaining-input][src/graphden/input/core.clj:224]]
 - same file :: [[file:types.org::#types/bind-input][bind-input]]
 - referenced from :: [[file:storage.org::#storage/validate-view!][validate-view!]], [[file:types.org::#types/bind-input][bind-input]]
 

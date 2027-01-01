@@ -102,7 +102,8 @@
         scopes (atom [])
         calls (atom 0)
         signatures (atom {})]
-    (with-redefs [registry/root-base-fn-name
+    (with-redefs [types/call-with-union-cache (if memo? types/call-with-union-cache (fn [run] (run)))
+                  registry/root-base-fn-name
                   (fn [reference]
                     (swap! calls inc)
                     (root-base reference))

@@ -308,15 +308,24 @@
     (reject! :type-unresolved {:fn-id id})))
 
 
+(defn- with-check-memos
+  [f]
+  ;; Each closure has private alias and marker registries. The union cache
+  ;; checks both identities on every lookup, including after custom rules.
+  (binding [check/*ref-return-memo* (atom {})]
+    (types/call-with-union-cache f)))
+
+
 (defn- check-ordered!
   [{:keys [ordered] :as prepared} original-rich recovery]
   ;; Keep the default path's prepare/check interleaving: a preceding custom
   ;; rule could mutate a later literal, which its fresh provenance must see.
   ;; The memo is always pass-local; no ambient registry evidence is reused.
-  (binding [check/*ref-return-memo* (atom {})]
-    (doseq [id ordered]
-      (when-let [definition (prepare-checked-definition prepared original-rich recovery id)]
-        (check-definition! id definition)))))
+  (with-check-memos
+    (fn []
+      (doseq [id ordered]
+        (when-let [definition (prepare-checked-definition prepared original-rich recovery id)]
+          (check-definition! id definition))))))
 
 
 (defn- checker-state
@@ -408,9 +417,10 @@
               :prepare #(prepare-memo-base (assoc inputs :prepared prepared-input))
               :prepare-build (fn [base] (prepare-memo-input base (assoc inputs :prepared @prepared)))
               :build (fn [{:keys [definitions org]}]
-                       (binding [check/*ref-return-memo* (atom {})]
-                         (doseq [[id definition] definitions :when definition]
-                           (check-definition! id definition)))
+                       (with-check-memos
+                         (fn []
+                           (doseq [[id definition] definitions :when definition]
+                             (check-definition! id definition))))
                        (tenant-index/prepare-artifact
                          org tenancy/*current-org*
                          (checker-data/compact-registry-state (checker-state))))

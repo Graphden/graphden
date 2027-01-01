@@ -20,12 +20,14 @@
     [graphden.executor.test-setup :as inputs]
     [graphden.input.access :as access]
     [graphden.input.rows :as rows]
+    [graphden.storage.postgres.read-plan :as read-plan]
     [graphden.storage.postgres.test-setup :as setup]
     [graphden.storage.postgres.util :as util]
     [graphden.storage.protocol.config :as sp-config]
     [graphden.storage.protocol.core :as sp]
     [graphden.storage.protocol.test-helpers :as th]
     [graphden.storage.tx :as tx]
+    [honey.sql :as sql]
     [next.jdbc :as jdbc]))
 
 
@@ -348,6 +350,10 @@
         (let [ids (conj (vec (repeatedly 65535 random-uuid))
                         #uuid "11111111-1111-1111-1111-111111111111"
                         #uuid "22222222-2222-2222-2222-222222222222")]
+          (let [[_ param :as query] (sql/format (read-plan/latest :user {:id ids} [:group-key] nil))]
+            (is (= 2 (count query)) "One array parameter even past the JDBC bind limit")
+            (is (= "uuid[]" (:kind (jdbc/execute-one! (:pool storage)
+                                                      ["SELECT pg_typeof(?)::text AS kind" param])))))
           (is (= ["a-new"] (mapv :name (sp/query-latest-per-group storage :user {:id ids} [:group-key]))))
           (is (= #{"a-old" "a-new"} (set (map :name (sp/query-entities storage :user {:id ids}))))))
         (is (= 2 (count result))

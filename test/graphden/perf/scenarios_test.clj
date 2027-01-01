@@ -297,7 +297,8 @@
           serve (source/with-context-snapshot
                   ctx (:storage ctx)
                   #(mounts/prepare-route-method ctx %1 %2 (get (:all-name->id *graph*) :layout-api) nil))
-          request (gh/json-req "/api/graph/layout" {:root-id (str root-id) :expansions {}})
+          ;; The prepared method receives the path relative to its mount.
+          request (gh/json-req "/layout" {:root-id (str root-id) :expansions {}})
           {:keys [result]} (record! :sql/graph-layout #(serve request))]
       (is (= 200 (:status result))
           "the layout must succeed, or its query count means nothing"))))

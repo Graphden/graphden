@@ -216,7 +216,7 @@ function load(opts = {}) {
     assert(await t.ctx.gdUndoLast() === false, 'stale when the live name differs');
   });
 
-  await test('created-fn recorder: finds the row by name + ns and DELETEs it; 409 is a refusal', async () => {
+  await test('created-fn recorder: deletes only the confirmed ID without a search; 409 is a refusal', async () => {
     const calls = [];
     const t = load({
       authFetch: async (url) => {
@@ -231,18 +231,20 @@ function load(opts = {}) {
         return url.endsWith('/mine') ? { status: 200 } : { status: 409, error: 'in use' };
       },
     });
-    t.ctx.gdUndoRecordCreatedFn('foo', 'ns-a', 'core.parent');
+    t.ctx.gdUndoRecordCreatedFn('foo', null);
+    assert(!t.ctx.gdUndoAvailable(), 'no speculative undo without an id');
+    t.ctx.gdUndoRecordCreatedFn('foo', 'mine', 'core.parent');
     assert(await t.ctx.gdUndoLast() === true, 'undone');
-    assert(calls.some((c) => c === 'DELETE /api/entities/fn/mine'), 'the ns-qualified match was deleted: ' + calls.join(' | '));
+    assert(calls.length === 1 && calls[0] === 'DELETE /api/entities/fn/mine', 'only the created id was deleted: ' + calls.join(' | '));
     assert(t.ctx.__inits === 1 && t.ctx.__selected === 'core.parent',
            'the editor goes back to the parent the child was made from');
     // A fn made from the Explorer has no parent to return to: the selection
     // is dropped outright and the graph reloaded.
-    t.ctx.gdUndoRecordCreatedFn('foo', 'ns-a');
+    t.ctx.gdUndoRecordCreatedFn('foo', 'mine');
     assert(await t.ctx.gdUndoLast() === true, 'undone');
     assert(t.ctx.__cleared === 1 && t.ctx.__inits === 2, 'no parent → selection cleared + reload');
     // A fn that is now in use: the server refuses, the entry stays.
-    t.ctx.gdUndoRecordCreatedFn('foo', 'ns-b');
+    t.ctx.gdUndoRecordCreatedFn('foo', 'other');
     assert(await t.ctx.gdUndoLast() === false, 'refused');
     assert(t.ctx.gdUndoAvailable() === true, 'kept for a retry');
     assert(t.toasts.some((x) => x.kind === 'error' && /in use/.test(x.msg)), 'reason shown');

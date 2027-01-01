@@ -36,6 +36,24 @@ function navigation() {
 (async () => {
   {
     const n = navigation();
+    const created = n.ctx.selectJustCreatedFn('B');
+    assert.deepEqual([...n.pending.keys()], ['B'], 'request only the confirmed subtree');
+    n.pending.get('B')(true);
+    await created;
+    assert.equal(n.ctx.selectedFnId, 'B');
+    assert.deepEqual(n.renders, ['B']);
+  }
+  {
+    const n = navigation();
+    const created = n.ctx.selectJustCreatedFn('A');
+    await n.ctx.selectFn('B');
+    n.pending.get('A')(true);
+    await created;
+    assert.equal(n.ctx.selectedFnId, 'B', 'a late create cannot take over a newer selection');
+    assert.deepEqual(n.renders, ['B']);
+  }
+  {
+    const n = navigation();
     const old = n.ctx.selectFnByName('alpha');
     let ready = false;
     const waiting = n.ctx.gdWaitForSelectionRender().then(() => { ready = true; });

@@ -246,20 +246,6 @@ function _gdUndoHideToast() {
 
 // --- inverse builders shared by the write sites -----------------------------
 
-// The create endpoints answer without an id, so a created row is found
-// again by name through the search endpoint (the lexical graph holds only
-// the selected subtree). Namespace-qualified when the caller knows it.
-async function gdUndoFindFnId(name, nsId) {
-  try {
-    const r = await authFetch(API.api_graph_entities
-      + '?scope=search&q=' + encodeURIComponent(name));
-    const payload = await r.json();
-    const hits = (payload.fns || []).filter((f) => f.name === name
-      && (nsId === undefined || (f['namespace-id'] || null) === (nsId || null)));
-    return hits.length ? hits[0].id : null;
-  } catch (_) { return null; }
-}
-
 async function gdUndoFindNsId(name, parentId) {
   try {
     const r = await authFetch(API.api_graph_entities + '?scope=tree');
@@ -324,12 +310,11 @@ function gdUndoRecordExtendInPlace(name, childId, arg, parentId, written) {
 
 // A fresh fn (extend / wrap / new graph): undo = tombstone it. The server
 // refuses while something references it (409), which is the right answer.
-function gdUndoRecordCreatedFn(name, nsId, backTo) {
+function gdUndoRecordCreatedFn(name, id, backTo) {
+  if (!id) return;
   gdUndoRecord({
     label: 'Created ' + name,
     undo: async () => {
-      const id = await gdUndoFindFnId(name, nsId);
-      if (!id) return { ok: false, error: 'the fn is already gone' };
       const r = await authMutate('DELETE', API.api_entities_type_id('fn', id));
       const res = await _gdUndoResult(r);
       if (res.ok) await _gdUndoLeaveDeleted(backTo);

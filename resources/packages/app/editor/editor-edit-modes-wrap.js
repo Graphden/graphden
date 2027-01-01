@@ -3,7 +3,7 @@
 //
 // The module passed the
 // 800-line seam when Extend learned to run in place). Uses that file's
-// `buildNsChooser`, `extendDefaultNsId` and `resolveJustCreatedFn`; loads
+// `buildNsChooser` and `extendDefaultNsId`; loads
 // right after it.
 
 // --- Wrap in new fn (graph refactoring) ---
@@ -71,6 +71,7 @@ function enterWrapEditMode(fn, anchorEl) {
 
 function promptWrapDetails(fn, parent, anchorEl) {
   let pendingName = '';
+  let newId = null;
   let nsChooser = null;
   let slotSelect = null;
   let slotsReady = null;
@@ -203,9 +204,7 @@ function promptWrapDetails(fn, parent, anchorEl) {
             }
             return false;
           }
-          // The create endpoint answers HTML, not the new id — resolve it
-          // by (name, ns) through the search scope (`resolveJustCreatedFn`).
-          const newId = (await resolveJustCreatedFn(newName, nsId))?.id || null;
+          newId = r.headers.get('X-Graphden-Created-Id');
           if (!newId) {
             if (takeOver) {
               await authMutate('PUT', API.api_entities_type_id('fn', fn.id),
@@ -264,8 +263,8 @@ function promptWrapDetails(fn, parent, anchorEl) {
       const opKey = 'wrap-finalise:' + fn.id;
       const finalise = async () => {
         if (typeof initGraph === 'function') await initGraph();
-        if (pendingName && typeof selectJustCreatedFn === 'function') {
-          await selectJustCreatedFn(pendingName);
+        if (newId && typeof selectJustCreatedFn === 'function') {
+          await selectJustCreatedFn(newId);
         }
       };
       return typeof withBusy === 'function'

@@ -152,14 +152,12 @@ function showTypeCreateForm(kind) {
       if (!name) throw new Error('Name required');
       const payload = extras.collect(name);
       payload.description = descIn.value.trim();
-      if (editing) {
-        await putTypeEdit(kind, ctx.editFnId, name, payload);
-      } else {
-        await postTypeCreate(kind, ctx.nsId, name, payload);
-      }
+      let id = ctx.editFnId;
+      if (editing) await putTypeEdit(kind, id, name, payload);
+      else id = await postTypeCreate(kind, ctx.nsId, name, payload);
       hideTypeCreatePopover();
       if (typeof initGraph === 'function') await initGraph();
-      if (typeof selectJustCreatedFn === 'function') await selectJustCreatedFn(name);
+      if (typeof selectJustCreatedFn === 'function') await selectJustCreatedFn(id);
     } catch (err) {
       errEl.textContent = err?.message || String(err);
       errEl.style.display = 'block';
@@ -338,7 +336,7 @@ async function postTypeCreate(_kind, parentNsId, name, payload) {
     const text = await r.text().catch(() => '');
     throw new Error((text || '').slice(0, 200) || ('HTTP ' + r.status));
   }
-  return r;
+  return r.headers.get('X-Graphden-Created-Id');
 }
 
 async function postRecordOrList(url, name, parentNsId, extra) {
@@ -354,7 +352,7 @@ async function postRecordOrList(url, name, parentNsId, extra) {
   if (!data.ok) {
     throw new Error(data.error || ('HTTP ' + r.status));
   }
-  return r;
+  return data.id;
 }
 
 window.openTypeCreatePicker = openTypeCreatePicker;

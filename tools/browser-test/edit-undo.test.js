@@ -141,7 +141,7 @@ const undoToast = (page) => page.evaluate(() => {
     const user = (await getEntities(page, USER)).fns.find((f) => f.name === USER);
     // Re-record a create entry for CHILD (the journal only holds this tab's
     // gestures; C exercises the refusal path, not the recording).
-    await page.evaluate(([name, nsId]) => gdUndoRecordCreatedFn(name, nsId), [CHILD, child['namespace-id']]);
+    await page.evaluate(([name, id]) => gdUndoRecordCreatedFn(name, id), [CHILD, child.id]);
     await writeInput(page, {action: 'bind', 'fn-id': user.id, path: ['value'], 'ref-fn-id': child.id});
     const refused = await page.evaluate(() => gdUndoLast());
     assert(refused === false, 'undo of an in-use create is refused');

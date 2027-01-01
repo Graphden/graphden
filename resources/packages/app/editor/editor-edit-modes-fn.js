@@ -2,7 +2,7 @@
 // WHOLE fn-def: extend (create child — in place at a use-site), rename,
 // declared-effects contract (server-rendered form), return-type,
 // namespace move, plus the shared patchFnFieldInState state-patcher and
-// the `buildNsChooser` / `resolveJustCreatedFn` / `rebindUseSite` helpers
+// the `buildNsChooser` / `rebindUseSite` helpers
 // Wrap shares. The popover skeleton, value / secret / rename / sequence
 // modes and the network helpers live in editor-edit-modes.js; Wrap (a new
 // CALLER of this fn) in editor-edit-modes-wrap.js, which loads right after.
@@ -142,7 +142,6 @@ function buildNsChooser(defaultNsId, ariaLabel) {
 function enterExtendEditMode(fn, anchorEl, opts) {
   if (!fn) return;
   let pendingName = '';
-  let pendingNsId = null;
   let pendingExactId = null;
   let nsChooser = null;
   // The binding / list item this card is on the canvas THROUGH — set
@@ -194,7 +193,6 @@ function enterExtendEditMode(fn, anchorEl, opts) {
                              : { ok: true, nsId: fn['namespace-id'] || '' };
         if (!ns.ok) return ns;
         const nsId = ns.nsId;
-        pendingNsId = nsId || null;
         const fields = { name: newName, 'parent-ids': fn.id, 'namespace-id': nsId };
         const receipt = typeof gdTourBeginEntityCreation === 'function'
           ? gdTourBeginEntityCreation('fn', newName, {'namespace-id': nsId || null,
@@ -206,32 +204,27 @@ function enterExtendEditMode(fn, anchorEl, opts) {
           const recorded = typeof gdTourRecordEntityCreation === 'function' && gdTourRecordEntityCreation(receipt, r);
           if (lessonTarget) {
             if (!recorded) return {ok: false, error: 'Could not confirm sample creation. End the lesson and retry on a fresh branch.'};
-            pendingExactId = r.headers.get('X-Graphden-Created-Id');
           }
+          pendingExactId = r.headers.get('X-Graphden-Created-Id');
           if (typeof gdRememberLastNs === 'function') gdRememberLastNs(nsId || null);
           if (!useSiteArg) {
             if (typeof gdUndoRecordCreatedFn === 'function') {
               const backTo = (typeof getQualifiedFnName === 'function') ? getQualifiedFnName(fn) : fn.name;
-              gdUndoRecordCreatedFn(newName, nsId || null, backTo);
+              gdUndoRecordCreatedFn(newName, pendingExactId, backTo);
             }
             return true;
           }
-          // In place: the child takes this fn's place in the slot. The
-          // create answered HTML, not an id — resolve the child by
-          // (namespace-qualified) name, with retries for read-after-write
-          // lag (the same reality selectJustCreatedFn handles).
-          const child = await resolveJustCreatedFn(newName, nsId);
-          if (!child?.id) {
+          if (!pendingExactId) {
             return { ok: false, error: 'Created ' + newName
               + ', but could not find it to bind — reload and bind by hand.' };
           }
-          const rebound = await rebindUseSite(useSiteArg, child.id);
+          const rebound = await rebindUseSite(useSiteArg, pendingExactId);
           if (!rebound.ok) {
             return { ok: false, error: 'Created ' + newName + ', but could not put it in '
               + siteSlot + ': ' + (rebound.error || 'the server refused') };
           }
           if (typeof gdUndoRecordExtendInPlace === 'function') {
-            gdUndoRecordExtendInPlace(newName, child.id, useSiteArg, fn.id, rebound);
+            gdUndoRecordExtendInPlace(newName, pendingExactId, useSiteArg, fn.id, rebound);
           }
           return true;
         } catch (_) {}
@@ -274,8 +267,8 @@ function enterExtendEditMode(fn, anchorEl, opts) {
           }
           return;
         }
-        if (pendingName && typeof selectJustCreatedFn === 'function') {
-          await selectJustCreatedFn(pendingName);
+        if (pendingExactId && typeof selectJustCreatedFn === 'function') {
+          await selectJustCreatedFn(pendingExactId);
         }
       };
       return typeof withBusy === 'function'
@@ -284,24 +277,6 @@ function enterExtendEditMode(fn, anchorEl, opts) {
     }
   });
 }
-// The row a create just wrote, by (name, namespace) through the search
-// scope — retried for read-after-write lag. Shared by extend-in-place and
-// wrap, which both need the id the HTML-answering create endpoint omits.
-async function resolveJustCreatedFn(name, nsId, tries = 10, gapMs = 300) {
-  for (let i = 0; i < tries; i++) {
-    await new Promise((res) => setTimeout(res, gapMs));
-    try {
-      const sr = await fetch(API.api_graph_entities
-        + '?scope=search&q=' + encodeURIComponent(name));
-      const sd = sr.ok ? await sr.json() : null;
-      const hit = (sd?.fns || []).find((f) => f.name === name
-        && String(f['namespace-id'] || '') === String(nsId || ''));
-      if (hit) return hit;
-    } catch (_) { /* retry */ }
-  }
-  return null;
-}
-
 // Point the use site at the new function.
 // No per-write undo entry — the caller records the combined inverse.
 async function rebindUseSite(arg, newFnId) {

@@ -137,32 +137,12 @@ function gdClearSelection() {
 }
 window.gdClearSelection = gdClearSelection;
 
-/**
- * Select a function by name (simple `add` or qualified `core.arithmetic.add`).
- * Resolves against the loaded fn cache first, then — for a deep-link /
- * bookmark to a fn outside the loaded set — via the server (names are
- * globally unique). Async because that resolution may hit the network.
- */
-// Select a fn the user JUST created. The create answered 2xx, so a resolve
-// miss here is a stale read — not a wrong name: the org-scoped read path can
-// trail its own write by a few hundred milliseconds, and a single attempt
-// turned "created" into the toast “Function not found: <the name you just
-// typed>”. Reproduced on a tenancy stack while walking tutorial lesson 30,
-// where it also stalled the lesson: the tour was waiting for the fn to be
-// selected. Retry briefly, then fall through to the normal select so a
-// genuine miss still reports itself.
-async function selectJustCreatedFn(name, tries = 12, gapMs = 250) {
-  if (!name) return;
+// Only select the identity confirmed by the write. A subsequent navigation
+// takes precedence even if the subtree request completes late.
+async function selectJustCreatedFn(id) {
+  if (!id) return;
   const epoch = beginNavigation();
-  for (let i = 0; i < tries; i++) {
-    if (epoch !== _navigationEpoch) return;
-    if (typeof resolveFnByName !== 'function') break;
-    try {
-      if (await resolveFnByName(name)) break;
-    } catch (_) { /* keep trying — the write already succeeded */ }
-    await new Promise((r) => setTimeout(r, gapMs));
-  }
-  if (epoch === _navigationEpoch && typeof selectFnByName === 'function') await selectFnByName(name);
+  if (await ensureSubtreeFor(id) && epoch === _navigationEpoch) selectFn(id);
 }
 window.selectJustCreatedFn = selectJustCreatedFn;
 

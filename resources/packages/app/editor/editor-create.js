@@ -530,10 +530,11 @@ function buildCreateRow(indent) {
         if (createType !== 'ns' && typeof gdRememberLastNs === 'function') {
           gdRememberLastNs(parentNsId);
         }
+        const createdId = response.headers?.get('X-Graphden-Created-Id');
         if (createType === 'ns' && typeof gdUndoRecordCreatedNs === 'function') {
           gdUndoRecordCreatedNs(name, parentNsId);
         } else if (createType === 'fn' && typeof gdUndoRecordCreatedFn === 'function') {
-          gdUndoRecordCreatedFn(name, parentNsId);
+          gdUndoRecordCreatedFn(name, createdId);
         }
         activeCreate = null;
         await initGraph();
@@ -541,13 +542,7 @@ function buildCreateRow(indent) {
         // graph card immediately. Without this, only the sidebar
         // refreshes and the canvas keeps showing whatever was there
         // (or nothing) — reads as a hang.
-        if (createType === 'fn') {
-          const createdId = response.headers?.get('X-Graphden-Created-Id');
-          if (createdId && typeof ensureSubtreeFor === 'function' && typeof selectFn === 'function') {
-            await ensureSubtreeFor(createdId);
-            selectFn(createdId);
-          } else if (typeof selectJustCreatedFn === 'function') selectJustCreatedFn(name);
-        }
+        if (createType === 'fn' && typeof selectJustCreatedFn === 'function') await selectJustCreatedFn(createdId);
       } else {
         throw new Error(await extractResponseError(response));
       }

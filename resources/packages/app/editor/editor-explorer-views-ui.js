@@ -13,7 +13,7 @@
 // gdFetchSharedViews, gdInvalidateSharedViews (the model); graphData,
 // openFnPicker, installPopoverDismiss, ensurePopoverClose,
 // focusIntoDialog, returnFocusTo, anchorBelowClamped, postEntity,
-// authMutate, authFetch, API, resolveJustCreatedFn, gdLastUsedNs,
+// authMutate, authFetch, API, gdLastUsedNs,
 // initGraph, selectJustCreatedFn, gdToast, gdAnnounce.
 
 // ---------------------------------------------------------------------------

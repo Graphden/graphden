@@ -1064,6 +1064,7 @@ body.gd-tenancy.gd-no-write .branch-row-more-menu .branch-row-policy { display: 
   max-width: 100%; min-width: 0;
 }
 .gd-diff-chip-label {
+  min-width: 0;
   background: transparent; color: var(--warning-fg);
   border: 0; padding: 1px 6px;
   font-size: 0.6875rem; line-height: 1.4; cursor: pointer;
@@ -1078,6 +1079,7 @@ body.gd-tenancy.gd-no-write .branch-row-more-menu .branch-row-policy { display: 
 .gd-diff-chip-count { flex: none; white-space: pre; }
 .gd-diff-chip-label:hover { background: var(--hover-bg); }
 .gd-diff-chip-off {
+  flex: none;
   background: transparent; color: var(--muted-fg);
   border: 0; border-left: 1px solid var(--warning-fg);
   padding: 1px 5px; font-size: 0.6875rem; line-height: 1.4; cursor: pointer;
@@ -6230,7 +6232,7 @@ body.editor-busy .fn-action-toolbar { cursor: progress; }
   border: 1px solid var(--gd-line-2);
   background: var(--gd-paper-2);
   color: var(--gd-ink);
-  max-width: 180px;
+  min-width: 0; max-width: 180px;
 }
 #gd-exp-ctx .branch-chip-btn:hover {
   background: var(--gd-paper-2);
@@ -6244,7 +6246,14 @@ body.editor-busy .fn-action-toolbar { cursor: progress; }
   color: var(--on-accent);
 }
 #gd-exp-ctx .gd-ctx-chip { min-height: 1.75rem; padding: 0 10px; font-size: 0.75rem; }
-#gd-exp-ctx #branch-mount { display: flex; align-items: center; }
+/* Let the comparison wrap before the sidebar clips its exit button. */
+#gd-exp-ctx #branch-mount {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  row-gap: 4px;
+  min-width: 0;
+}
 /* Collapsed-state branch badge on the left-edge expand tab: only rendered
    (by editor-branches.js) when the branch is NON-default — on main the tab
    stays a bare chevron and the screen stays clean. */

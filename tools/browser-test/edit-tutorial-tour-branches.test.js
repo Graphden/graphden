@@ -101,6 +101,14 @@ async function switchToOwnedBranch(page, branch) {
     await filterAndSelect(page, 'branch-demo', 'branch-demo');
     await compareBranchViaChip(page, 'tutorial-branch');
     await waitTourTitle(page, 'Read it, then exit', 150000);
+    // A Playwright click can scroll a clipped sidebar horizontally first.
+    const exitCompare = page.getByRole('button', {name: 'Exit compare mode', exact: true});
+    assert(await exitCompare.evaluate(button => {
+      const r = button.getBoundingClientRect();
+      const pane = button.closest('#side-menu').getBoundingClientRect();
+      return r.left >= pane.left && r.right <= pane.right
+        && button.contains(document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2));
+    }), 'compare exit is reachable without scrolling the sidebar');
     const changes = await page.locator('#gd-diff-insp').innerText();
     assert(changes.includes('source draft') && changes.includes('branch version')
       && changes.includes('base version'), 'same visible UUID shows its field and binding replacement');
@@ -113,7 +121,7 @@ async function switchToOwnedBranch(page, branch) {
     await ghost.waitFor({state: 'visible', timeout: 30000});
     assert(await page.evaluate(id => _gdDiffMode?.byFnId.get(id)?.__kind === 'missing', addedId),
       'exact source child is absent on the target, separately from the common UUID edit');
-    await page.locator('.gd-diff-chip-off').click();
+    await exitCompare.click();
     await page.waitForSelector('#gd-diff-chip', {state: 'detached', timeout: 15000});
     await waitTourTitle(page, 'Merge into the sibling target', 150000);
     await mergeOwnedSource(page, sourceBranch, targetBranch);

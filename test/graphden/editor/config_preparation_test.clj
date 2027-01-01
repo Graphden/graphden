@@ -12,6 +12,7 @@
     [graphden.input.access :as access]
     [graphden.input.authority :as authority]
     [graphden.input.storage :as inputs]
+    [graphden.packages.records.ids :as ids]
     [graphden.storage.protocol.core :as sp]
     [graphden.system.branch-router.epoch :as epoch]))
 
@@ -138,3 +139,39 @@
         (cohort/create-declarations! storage {:fn (conj children descriptor) :slot slots})))
     (is (= [[:fn 1] [:fn 3] [:fn 2] [:slot 3] [:slot 3] [:slot 1]] @events))
     (is (nil? (authority/current storage)))))
+
+
+(deftest borrowed-input-operations-have-exact-source-proofs
+  (let [parent (ids/fn-id "core.logic" :const)
+        input (random-uuid)
+        field (random-uuid)
+        owner (random-uuid)
+        base {:id parent :input-type-fn-id input}
+        child {:id owner :parent-ids [parent] :input-type-fn-id input :namespace-id (random-uuid) :lambda-params []}
+        member {:id (random-uuid) :fn-id input :slot-id field}
+        installed {:fns {parent base input {:id input}} :members {input [member]} :slots {field {:id field}}
+                   :bindings {}}
+        edge {:id (random-uuid) :fn-id owner :scope-path [] :target-path [field]}
+        literal (assoc edge :expression-kind "value" :value-present true :value nil)
+        reference (assoc edge :expression-kind "ref" :value-present false :ref-fn-id (random-uuid))
+        capture (fn [inputs]
+                  (let [[_ operations _ functions]
+                        (browser-input/collect installed [child] (constantly nil)
+                                               (fn [kind ids] (mapv (if (= kind :fn) (:fns installed) (:slots installed)) ids))
+                                               (fn [kind ids]
+                                                 (if (= kind :input-binding) inputs (mapcat (:members installed) ids))))]
+                    {:fns functions :bindings operations}))]
+    (doseq [row [literal reference]]
+      (let [graph (capture [row])]
+        (is (= field (get-in graph [:bindings 0 :slot-id])))
+        (is (= graph (browser-input/check! installed graph)))
+        (is (thrown? clojure.lang.ExceptionInfo
+              (browser-input/check! installed (assoc-in graph [:bindings 0 :value] "changed"))))
+        (is (thrown? clojure.lang.ExceptionInfo
+              (browser-input/check! installed (assoc graph :fns [child]))))))
+    (doseq [inputs [[literal (assoc reference :id (random-uuid))]
+                    [(assoc literal :resolver-fn-id (random-uuid))]
+                    [(assoc literal :scope-path [(random-uuid)])]
+                    [(assoc reference :target-path [(random-uuid)])]
+                    [(assoc literal :target-path [field (random-uuid)])]]]
+      (is (thrown? clojure.lang.ExceptionInfo (capture inputs))))))

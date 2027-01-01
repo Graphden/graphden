@@ -3,6 +3,7 @@
    An independently pinned field index selects authored operations. The
    compiler checks the complete expression digest before interpreting them."
   (:require
+    [graphden.executor.capabilities :as capabilities]
     [graphden.executor.source-contract :as contract]
     [graphden.input.editor-constructors :as constructors]
     [graphden.input.editor-projections :as projections]
@@ -85,6 +86,9 @@
       (assoc :ref-fn-id nil :list-append true ::builder target))))
 
 
+(def ^:private browser-primitives (capabilities/browser-primitive-ids))
+
+
 (defn inherited-input
   "Derive a personal extension from one pinned parent. Native templates also
    permit an independently installed result type. Source ACL and type checks remain separate."
@@ -95,10 +99,13 @@
     (when (and (uuid? id) (uuid? namespace-id) (uuid? input)
                (= [parent] parent-ids) (not= parent id)
                (not (contains? (:fns installed) id)) (not (owned/owned-fn-id? id))
-               (or native? (string? (get-in installed [:browser-inputs parent :fingerprint])))
+               (or native? (string? (get-in installed [:browser-inputs parent :fingerprint]))
+                   (and (contains? browser-primitives parent)
+                        (= parent (get-in installed [:fns parent :id]))
+                        (empty? (get-in installed [:fns parent :parent-ids]))))
                (= input (get-in installed [:fns input :id]))
                (contract/matches? {:fns [(select-keys row (cond-> [:id :name :namespace-id :parent-ids
-                                                                   :branch-local? :input-type-fn-id]
+                                                                   :branch-local? :input-type-fn-id :lambda-params]
                                                             native? (conj :return-type-fn-id)))]}
                                   {:fns [row]} #{id}))
       input)))
@@ -187,12 +194,20 @@
                                 :when (and (not (local (:id row))) (not (contains? (:fns installed) (:id row)))
                                            (constructors/native? installed row))]
                             [(:id row) row]))
+        borrowed (into {} (for [row functions
+                                :let [id (:id row)]
+                                :when (and (not (contains? (:fns installed) id))
+                                           (not (local id)) (not (personal id)) (inherited? installed row))]
+                            [id row]))
         all (mapv rows/normalize (query! :input-binding owners))
         {projected true external false} (group-by #(contains? local (:fn-id %)) all)
         projection (when (seq local) (local-projection installed local projected authorize! read! query!))
-        fingerprints (merge (when projection (contract/fingerprints (assoc projection :fns (vals local))))
+        {ordinary true remaining false} (group-by #(contains? borrowed (:fn-id %)) external)
+        inherited (when (seq ordinary) (projections/inherited-operations installed borrowed ordinary))
+        fingerprints (merge (when inherited (contract/fingerprints {:fns (vals borrowed) :bindings inherited}))
+                            (when projection (contract/fingerprints (assoc projection :fns (vals local))))
                             (when (seq types) (contract/fingerprints {:fns (vals types) :fn-slots links :slots fields})))
-        {custom true inputs false} (group-by #(contains? personal (:fn-id %)) external)
+        {custom true inputs false} (group-by #(contains? personal (:fn-id %)) remaining)
         [operations arguments] (when (seq personal) (applications installed personal custom authorize! read! query!))
         _ (verify! (mapcat (:bindings installed) owners) inputs)
         by-id (index inputs)
@@ -223,7 +238,7 @@
     ;; Some callback wrappers declare no arguments at all. Retain the
     ;; snapshot witness on the function even when it has no operation.
     (cond-> [(into (vec members) (:fn-slots projection))
-             (into (mapv #(dissoc % ::builder) edges) (concat operations (:bindings projection)))
+             (into (mapv #(dissoc % ::builder) edges) (concat operations inherited (:bindings projection)))
              (into (vec items) (concat arguments (:list-items projection)))]
       fingerprints (conj (mapv (fn [row]
                                  (if-let [digest (fingerprints (:id row))]
@@ -251,6 +266,7 @@
                              (constructors/native? installed row)
                              (and (seq (operations id))
                                   (every? #(= digest (get (meta %) proof-key)) (operations id)))
+                             (seq (operations id)) (= digest (proofs id))
                              :else (= digest (get (contract/fingerprints {:fns [row]}) id))))))
           (reject!))))
     graph))

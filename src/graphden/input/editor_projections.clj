@@ -117,6 +117,28 @@
         value-present (assoc :value (:value edge))))))
 
 
+(defn inherited-operations
+  "Project ordinary direct literals and references on a borrowed input.
+   The installed membership fixes the field identity. Require a lossless
+   round trip before the browser checker sees an operation."
+  [installed owners inputs]
+  (let [fields (into {} (map (fn [[id row]]
+                               [id (into #{} (map :slot-id) (get-in installed [:members (:input-type-fn-id row)]))]))
+                     owners)
+        operations (mapv (fn [{:keys [fn-id target-path expression-kind] :as edge}]
+                           (let [[field] target-path]
+                             (when-not (and (#{"ref" "value"} expression-kind) (uuid? field)
+                                            (contains? (fields fn-id) field))
+                               (reject!))
+                             (assoc (select-keys edge [:id :fn-id :org-id :value-present :value :ref-fn-id])
+                                    :slot-id field)))
+                         inputs)]
+    (when-not (and (= (count operations) (count (set (map (juxt :fn-id :slot-id) operations))))
+                   (migration/same-edn? (index inputs) (index (map #(expression {} %) operations))))
+      (reject!))
+    operations))
+
+
 (defn storage-rows
   ([groups] (storage-rows groups {}))
   ([groups addresses]

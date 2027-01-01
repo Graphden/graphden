@@ -194,3 +194,33 @@
     (try
       (exercise-list! storage true)
       (finally (sp/close storage)))))
+
+
+(deftest borrowed-browser-input-captures-the-stored-callback
+  (let [storage (setup/create-versioned-test-storage)]
+    (try
+      (let [home (sp/create-entity storage :ns {:name "personal"})
+            parent (ids/fn-id "core.logic" :const)
+            field (ids/slot-id parent :value)
+            owner (random-uuid)
+            input (:id (sp/create-entity storage :fn {:name "callback-input"}))]
+        (binding [access/*package-input-types* {parent input owner input}]
+          (sp/create-entity storage :fn {:id parent :name "const" :input-type-fn-id input})
+          (sp/create-entity storage :fn {:id owner :name "label" :namespace-id (:id home)
+                                         :parent-ids [parent] :input-type-fn-id input :lambda-params []}))
+        (sp/create-entity storage :slot {:id field :name "value" :type-fn-id (ids/primitive-fn-id :any)})
+        (sp/create-entity storage :fn-slot {:id (ids/fn-slot-id input field) :fn-id input :slot-id field :position 0})
+        (let [edge (setup/create-input! storage owner [field] {:expression-kind "value" :value-present true :value ["Settings"]})
+              installed {:fns (sp/read-entities storage :fn [input parent])
+                         :slots (sp/read-entities storage :slot [field])
+                         :members {input (sp/query-entities storage :fn-slot {:fn-id input})} :bindings {}}]
+          (source/with-context-snapshot
+            {:stock-source installed} storage
+            (fn [fixed authorize!]
+              (let [graph (source/capture-nodes fixed [owner] authorize!)]
+                (is (= [[]] (mapv :lambda-params (:fns graph))))
+                (is (= [[(:id edge) owner field ["Settings"]]]
+                       (mapv (juxt :id :fn-id :slot-id :value) (:bindings graph))))
+                (is (thrown? clojure.lang.ExceptionInfo
+                      (browser-input/check! installed (assoc-in graph [:bindings 0 :value] ["changed"])))))))))
+      (finally (sp/close storage)))))

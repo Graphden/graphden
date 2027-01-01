@@ -10,7 +10,7 @@ const {assert, newContext} = require('./edit-test-helpers');
   let stage = 'load';
   page.on('pageerror', () => errors.push('pageerror'));
   try {
-    await page.waitForFunction(() => typeof lookups !== 'undefined' && lookups?.fnMap?.size
+    await page.waitForFunction(() => typeof lookups !== 'undefined' && lookups?.nsPathMap?.size
       && typeof gdLoadRecents === 'function');
     stage = 'fixtures';
     const entries = await page.evaluate(async () => {

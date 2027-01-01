@@ -262,10 +262,7 @@ function promptWrapDetails(fn, parent, anchorEl) {
     onSaved() {
       const opKey = 'wrap-finalise:' + fn.id;
       const finalise = async () => {
-        if (typeof initGraph === 'function') await initGraph();
-        if (newId && typeof selectJustCreatedFn === 'function') {
-          await selectJustCreatedFn(newId);
-        }
+        if (typeof initGraph === 'function') await initGraph({selectCreatedId: newId});
       };
       return typeof withBusy === 'function'
         ? withBusy(opKey, 'Loading ' + (pendingName || 'wrapper') + '…', finalise)

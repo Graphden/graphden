@@ -537,12 +537,7 @@ function buildCreateRow(indent) {
           gdUndoRecordCreatedFn(name, createdId);
         }
         activeCreate = null;
-        await initGraph();
-        // For new fns, auto-select so the user lands on the empty
-        // graph card immediately. Without this, only the sidebar
-        // refreshes and the canvas keeps showing whatever was there
-        // (or nothing) — reads as a hang.
-        if (createType === 'fn' && typeof selectJustCreatedFn === 'function') await selectJustCreatedFn(createdId);
+        await initGraph({selectCreatedId: createType === 'fn' ? createdId : null});
       } else {
         throw new Error(await extractResponseError(response));
       }

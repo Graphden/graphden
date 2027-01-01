@@ -509,7 +509,7 @@ function repaintExplorer() {
 /**
  * Initialize the graph editor
  */
-async function initGraph({progressive = false, preserveSelection = false} = {}) {
+async function initGraph({progressive = false, preserveSelection = false, selectCreatedId = null} = {}) {
   const selectionId = preserveSelection && typeof selectedFnId !== 'undefined' ? selectedFnId : null;
   const selectionHash = window.location.hash;
   const endRefresh = beginGraphRefresh();
@@ -635,7 +635,10 @@ async function initGraph({progressive = false, preserveSelection = false} = {}) 
     } else {
       if (!await installGraphShell(tree, typeResp, onBadTypes, authEpoch, typesEpoch)) return;
       repaintExplorer();
-      await navigateHash();
+      // A create response already identifies the destination. Resolving
+      // the previous bookmark first would search and render the wrong card.
+      if (selectCreatedId && window.location.hash === selectionHash) await selectJustCreatedFn(selectCreatedId);
+      else await navigateHash();
     }
     if (!current()) return;
     if (typeof refreshQuotaBadge === 'function') refreshQuotaBadge();

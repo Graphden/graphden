@@ -228,6 +228,15 @@ function racingRoutes(ctxRef, typesBody) {
   }
 
   {
+    const b = boot({routes: url => json(url.includes('scope=tree') ? TREE : {})});
+    const selections = [];
+    b.ctx.selectJustCreatedFn = id => selections.push(id);
+    b.ctx.selectFnByName = () => selections.push('old bookmark');
+    await b.ctx.initGraph({selectCreatedId: 'new-id'});
+    assert(selections.join() === 'new-id', 'post-create reload skips the previous bookmark entirely');
+  }
+
+  {
     let renders = 0;
     const b = boot({routes: url => json(url.includes('scope=tree') ? TREE : {}),
       renderGraph: () => { renders++; }});

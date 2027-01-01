@@ -83,9 +83,11 @@ function _gdUndoClock() {
 function gdUndoGraphRefresh(active) {
   if (active) {
     if (_gdUndoPausedAt === null) _gdUndoPausedAt = _gdUndoClock();
+    _gdUndoToastPause();
   } else if (_gdUndoPausedAt !== null) {
     _gdUndoPausedMs += _gdUndoClock() - _gdUndoPausedAt;
     _gdUndoPausedAt = null;
+    _gdUndoToastResume();
   }
 }
 
@@ -214,7 +216,7 @@ function _gdUndoToastArm(ms) {
   if (_gdUndoToastTimer) clearTimeout(_gdUndoToastTimer);
   _gdUndoToastShownAt = Date.now();
   _gdUndoToastLeft = ms;
-  _gdUndoToastTimer = setTimeout(_gdUndoHideToast, ms);
+  _gdUndoToastTimer = _gdUndoPausedAt === null ? setTimeout(_gdUndoHideToast, ms) : null;
 }
 
 function _gdUndoToastPause() {
@@ -225,7 +227,8 @@ function _gdUndoToastPause() {
 }
 
 function _gdUndoToastResume() {
-  if (_gdUndoToastTimer || !_gdUndoToastEl
+  if (_gdUndoPausedAt !== null || _gdUndoToastTimer || !_gdUndoToastEl
+      || _gdUndoToastEl.matches?.(':hover, :focus-within')
       || !_gdUndoToastEl.classList.contains('gd-undo-toast-visible')) return;
   _gdUndoToastArm(_gdUndoToastLeft || 1000);
 }

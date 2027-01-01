@@ -258,16 +258,12 @@ function enterExtendEditMode(fn, anchorEl, opts) {
       // until the user-visible state matches the DB.
       const opKey = 'extend-finalise:' + fn.id;
       const finalise = async () => {
-        if (typeof initGraph === 'function') await initGraph();
+        if (typeof initGraph === 'function') await initGraph({selectCreatedId: lessonTarget ? null : pendingExactId});
         if (lessonTarget) {
           if (_tourStructuredExtend(fn) === lessonTarget && pendingExactId
               && await window.ensureSubtreeFor?.(pendingExactId) && _tourStructuredExtend(fn) === lessonTarget) {
             selectFn(pendingExactId);
           }
-          return;
-        }
-        if (pendingExactId && typeof selectJustCreatedFn === 'function') {
-          await selectJustCreatedFn(pendingExactId);
         }
       };
       return typeof withBusy === 'function'

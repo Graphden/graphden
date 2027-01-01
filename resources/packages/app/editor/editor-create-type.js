@@ -156,8 +156,7 @@ function showTypeCreateForm(kind) {
       if (editing) await putTypeEdit(kind, id, name, payload);
       else id = await postTypeCreate(kind, ctx.nsId, name, payload);
       hideTypeCreatePopover();
-      if (typeof initGraph === 'function') await initGraph();
-      if (typeof selectJustCreatedFn === 'function') await selectJustCreatedFn(id);
+      if (typeof initGraph === 'function') await initGraph({selectCreatedId: id});
     } catch (err) {
       errEl.textContent = err?.message || String(err);
       errEl.style.display = 'block';

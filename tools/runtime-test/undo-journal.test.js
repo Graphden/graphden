@@ -77,7 +77,7 @@ function load(opts = {}) {
     performance: { now: () => clock.now },
     Date: { now: () => clock.now },
     setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
-    clearTimeout: () => {},
+    clearTimeout: id => { timers[id - 1].cancelled = true; },
     document: { body, createElement: (tag) => el(tag) },
     window: {},
     gdToast: (msg, kind) => { toasts.push({ msg, kind }); },
@@ -99,13 +99,15 @@ function load(opts = {}) {
 
 (async () => {
   await test('undo counts only interactive time across a long graph refresh', () => {
-    const {ctx, clock} = load();
+    const {ctx, clock, timers} = load();
     ctx.gdUndoRecord({label: 'Edited nums', undo: async () => ({ok: true})});
     clock.now += 5000;
     ctx.gdUndoGraphRefresh(true);
+    assert(timers[0].cancelled, 'the toast cannot expire behind a locked editor');
     clock.now += 45000;
     assert(ctx.gdUndoAvailable(), 'the in-flight refresh does not expire the gesture');
     ctx.gdUndoGraphRefresh(false);
+    assert(timers.at(-1).ms === 5000 && !timers.at(-1).cancelled, 'the toast retains its five unused seconds');
     clock.now += 24999;
     assert(ctx.gdUndoAvailable(), 'the unused portion of the window remains');
     clock.now += 2;

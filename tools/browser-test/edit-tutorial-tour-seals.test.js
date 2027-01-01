@@ -48,7 +48,7 @@ const {cleanupRecordedTutorialBranches, waitTourTitle, clickTourButton,
       if (await inputs.getAttribute('aria-expanded') !== 'true') await inputs.press('Enter');
       await page.getByRole('button', {name: 'Constraints end', exact: true, disabled: false}).press('Enter');
       const dialog = page.getByRole('dialog', {name: 'Constraints for end'});
-      const required = dialog.getByRole('checkbox', {name: 'Require this input'});
+      const required = dialog.getByRole('checkbox', {name: 'Require it here'});
       assert(await required.isChecked() === seal, 'the saved requirement is reflected on reopen');
       if (seal) await dialog.getByRole('checkbox', {name: 'Seal against descendants'}).check();
       else await required.check();

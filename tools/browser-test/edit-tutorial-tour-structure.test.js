@@ -54,7 +54,7 @@ const {
     const policy = page.getByRole('dialog', {name: 'Constraints for string'});
     const type = policy.getByRole('combobox', {name: 'Input type constraint'});
     assert(await type.inputValue() === '', 'type constraint defaults to keeping the current type');
-    for (const name of ['Require this input', 'Seal against descendants']) {
+    for (const name of ['Require it here', 'Seal against descendants']) {
       assert(await policy.getByRole('checkbox', {name}).isVisible(), name + ' is available');
     }
     await policy.getByRole('button', {name: 'Cancel'}).click();

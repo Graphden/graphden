@@ -9,7 +9,7 @@ withInputProbe('subs', 'end', async (page, owner, open) => {
   const configure = page.getByRole('button', {name: 'Constraints end', exact: true});
   const dialog = page.getByRole('dialog', {name: 'Constraints for end', exact: true});
   const seal = dialog.getByLabel('Seal against descendants');
-  const required = dialog.getByLabel('Require this input');
+  const required = dialog.getByLabel('Require it here');
   const policy = async () => (await readInput(page, owner)).policies?.find(row => row.path.length === 1 && row.path[0] === 'end')?.policy || {};
   const sealed = {terminal: true, required: true};
   await configure.click();

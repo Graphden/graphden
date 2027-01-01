@@ -27,7 +27,7 @@
  "lists" {:version 6, :steps "30ea4eebc155d64fcce9d5bbfa6c61e0b476a27a"}
  "marketplace-themes-keymaps" {:version 5, :steps "ff4b47d72f3fb31d0e396d174f34a6ce16a67f69"}
  "optional-input-default" {:version 3, :steps "91dec76ac2acd333549cda99436a5966fbd12297"}
- "optional-required-sealed" {:version 7, :steps "1b0748b05522837c945c5fe85ed39bb1a46818df"}
+ "optional-required-sealed" {:version 7, :steps "29dff45ac18c22cf1572a2a209aadff90c01dac5"}
  "package-lifecycle" {:version 2, :steps "a37da5013d4e4b6f73eeea923aafd6c6fc06b202"}
  "packages" {:version 2, :steps "13f6fa503905606dbd96b4ccf04be37c9686f167"}
  "parents-and-inheritance" {:version 5, :steps "91aec657d26703a02b9049e095cde939570c924f"}

@@ -51,7 +51,7 @@
 
 (deftest tenant-reads-its-own-bound-secret-in-a-restricted-execution
   (let [{:keys [ctx storage] :as graph} (setup/bootstrap-crud-graph-from-golden!
-                                          "graphden.packages.web.vault-tenant-read-test" ["core" "web"])]
+                                          "graphden.packages.web.vault-tenant-read-test" ["core" "web" "app"])]
     (try
       (doseq [[owner path] [[:vtrtest/vtr-own "org/acme/db/password"]
                             [:vtrtest/vtr-foreign "org/other/db/password"]]]

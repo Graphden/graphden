@@ -15,7 +15,7 @@
 
 
 (use-fixtures :once (setup/create-container-fixture)
-  (harness/exec-fixture (str (ns-name *ns*)) ["core" "web"])
+  (harness/exec-fixture (str (ns-name *ns*)) ["core" "web" "app"])
   (fn [run]
     (harness/sync! [{:name :script-with-body :parent :web.html/wrap-script
                      :input {:body {:type :text :description nil :required false}}

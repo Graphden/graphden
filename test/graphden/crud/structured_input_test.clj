@@ -322,9 +322,10 @@
 
 
 (deftest type-origin-requires-one-authorized-declaration
-  (let [[base owner field] (repeatedly 3 random-uuid)
+  (let [[base owner field pin] (repeatedly 4 random-uuid)
         address [[owner []] [field]]
-        ctx (context/build-context {:fns {owner {:id owner :parent-ids [base]} base {:id base}}})
+        ctx (context/build-context {:fns {owner {:id owner :parent-ids [base]} base {:id base}
+                                          pin {:id pin :name "chosen-type"}}})
         parent {:fields [{:id field :type :any}]}
         proof {:address address :type-policy :accepted :policy-row {:origin-fn-id owner} :asserted-type :text}
         graph {:fn-id owner :public-input {:root {:fields [{:name :text :address address :type :text}]}}
@@ -333,6 +334,10 @@
         project #(context/call-with-types ctx (fn [] (#'structured/with-type-origins ctx % view)))]
     (with-redefs [descriptor/resolve-contract (constantly parent)]
       (is (= {:type :any :parent-id base} (get-in (project graph) [:fields 0 :type-origin])))
+      (let [named (assoc-in graph [:scopes [] :metadata-proofs :one :type-override-fn-id] pin)
+            checked (assoc-in named [:scopes [] :metadata-proofs :one :policy-row :type-override-fn-id] pin)]
+        (is (nil? (get-in (project named) [:fields 0 :type-origin :override-name])))
+        (is (= "chosen-type" (get-in (project checked) [:fields 0 :type-origin :override-name]))))
       (is (= view (project (assoc-in graph [:scopes [] :metadata-proofs :two] proof))))
       (is (= view (project (assoc-in graph [:scopes [] :declaration-order] [base (random-uuid) owner])))))
     (with-redefs [descriptor/resolve-contract (constantly (assoc-in parent [:fields 0 :type] [:secret :any]))]

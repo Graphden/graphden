@@ -570,13 +570,17 @@
                           (keep (fn [{:keys [address type name]}]
                                   (let [[scope path] address
                                         [proof & others] (proofs address)
+                                        override (:type-override-fn-id proof)
+                                        label (when (and override (= override (get-in proof [:policy-row :type-override-fn-id])))
+                                                (get-in ctx [:fns override :name]))
                                         original (:type (descriptor/find-node parent path))]
                                     (when (and (= [owner []] scope) (= 1 (count path)) (empty? others)
                                                (= :accepted (:type-policy proof))
                                                (= owner (get-in proof [:policy-row :origin-fn-id]))
                                                (= type (:asserted-type proof)) original (not= type original)
                                                (not (or (concealed-type? original) (types/type-any? types/type-var? original))))
-                                      [name {:parent-id base :type original}]))))
+                                      [name (cond-> {:parent-id base :type original}
+                                              (seq label) (assoc :override-name label))]))))
                           (get-in public-input [:root :fields]))]
         (update view fields (fn [items]
                               (mapv (fn [item]

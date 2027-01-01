@@ -187,7 +187,8 @@ function beginInputProvenance(title) {
 function showInputTypeOrigin(anchor, owner, parent, field) {
   const {el, add} = beginInputProvenance('Type narrowing');
   const current = add(el, 'div', 'type-inline-resolution-row type-inline-resolution-active',
-    'Binding type-override · ' + owner.name + ' · ' + formatTypeHint(field.type));
+    ['Binding type-override', owner.name, field['type-origin']['override-name'], formatTypeHint(field.type)]
+      .filter(Boolean).join(' · '));
   current.setAttribute('aria-current', 'true');
   const base = add(el, 'div', 'type-inline-resolution-row',
     'Slot declaration · ' + formatTypeHint(field['type-origin'].type));

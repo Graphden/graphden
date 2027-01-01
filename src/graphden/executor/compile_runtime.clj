@@ -1004,10 +1004,14 @@
            {:keys [graph fns-map lookups]}
            (prep-compile-inputs
              ctx (fresh-graph-snapshot storage (:executor-orgs ctx)))
-           forward-deps (ctx-forward-deps ctx (constantly graph))
-           cell (into #{}
-                      (filter #(contains? fns-map %))
-                      (deps/forward-closure forward-deps [root-fn-id]))]
+           ;; Type declarations share the function index. They may describe
+           ;; inputs, but cannot themselves be served as executable roots.
+           cell (if (and compile-cell (nil? (:input-type-fn-id (get fns-map root-fn-id))))
+                  #{}
+                  (let [forward-deps (ctx-forward-deps ctx (constantly graph))]
+                    (into #{}
+                          (filter #(contains? fns-map %))
+                          (deps/forward-closure forward-deps [root-fn-id]))))]
        (when (seq cell)
          (if compile-cell
            (let [owners (filterv #(:input-type-fn-id (get fns-map %)) cell)

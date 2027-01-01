@@ -77,6 +77,14 @@
       (testing "loading a root outside the shard/graph returns an empty cell"
         (is (empty? (command/load-cell! ctx (random-uuid)))))
 
+      (testing "a type declaration is visible in the graph but cannot be loaded as a cell"
+        (let [id (:id (sp/create-entity storage :fn {:name "empty-record" :parent-ids []}))
+              before @(:compiled-registry ctx)]
+          (is (some? (sp/read-entity storage :fn id)))
+          (is (= 409 (:status (command/handle-command ctx {:op :load :root-fn-id id}))))
+          (is (identical? before @(:compiled-registry ctx)))
+          (is (not (cr/cell-held? ctx id)))))
+
       (testing "loaded-roots tracks both roots"
         (is (= #{(:id root) (:id other)} @(:loaded-roots ctx))))
 

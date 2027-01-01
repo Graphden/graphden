@@ -151,15 +151,18 @@
                 "the snapshot carries the shared placement view")))
 
         (testing "/internal/fleet/cell/load — real directed-command endpoint, token-gated"
-          (let [fn-id (-> (req :get (str a-url "/api/graph/entities?scope=index") auth-token)
-                          :body json/parse-string (get "fns") first (get "id"))
-                path (str "/internal/fleet/cell/load/" fn-id)]
-            (is (some? fn-id) "picked a real root fn-id from the graph")
-            (is (= 401 (:status (req :post (str a-url path) nil)))
-                "no internal token → 401")
-            (is (contains? #{200 409}
-                           (:status (req :post (str a-url path) internal-token)))
-                "with the token the command is accepted (200 loaded / 409 off-shard)")))
+          (let [rows (-> (req :get (str a-url "/api/graph/entities?scope=index") auth-token)
+                         :body json/parse-string (get "fns"))
+                executable (some #(when (and (= "base-fn" (get % "role")) (get % "input-type-fn-id"))
+                                    (get % "id")) rows)
+                declaration (some #(when-not (get % "input-type-fn-id") (get % "id")) rows)
+                load! (fn [id token]
+                        (:status (req :post (str a-url "/internal/fleet/cell/load/" id) token)))]
+            (is (some? executable) "the shared release contains an executable root")
+            (is (some? declaration) "the index also contains type declarations")
+            (is (= 401 (load! executable nil)) "no internal token → 401")
+            (is (= 409 (load! declaration internal-token)) "a type declaration cannot serve requests")
+            (is (= 200 (load! executable internal-token)) "the local executor accepts a runnable cell")))
 
         (testing "both real containers serve the SAME shared graph over one PG"
           (let [a-fns (-> (req :get (str a-url "/api/graph/entities?scope=index") auth-token)

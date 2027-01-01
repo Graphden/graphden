@@ -28,7 +28,7 @@ Initializes the editor's plain JavaScript modules, concatenated in a fixed order
 :CUSTOM_ID: editor/buildLookups
 :FILE: resources/packages/app/editor/editor-data.js
 :LINE: 118
-:MINS: 6.7
+:MINS: 6.4
 :END:
 
 Indexes downloaded function, [[file:glossary.org::#term/slot][slot]], [[file:glossary.org::#term/binding][binding]], and list-item rows for client rendering. Maps such as ~fnMap~ and ~bindingByFnSlot~ replace repeated scans of the same arrays. Because writes rebuild these lookups, their cost affects editor refresh latency.

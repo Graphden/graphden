@@ -234,13 +234,18 @@
         (is (= 1 (count (history))))))
     (let [args {:profile {:id "1" :email "a@example.org"}}
           queued (run/plan ctx owner args)
-          reads (atom 0)
-          read-view invariant/read-view]
-      (with-redefs [invariant/read-view (fn [storage branch]
-                                          (swap! reads inc)
-                                          (read-view storage branch))]
+          preimages (atom [])
+          offer! invariant/offer-command-view!]
+      (with-redefs [invariant/offer-command-view!
+                    (fn [storage branch-id id frozen]
+                      (swap! preimages conj [branch-id id (get-in frozen [:bindings id :ref-fn-id])])
+                      (offer! storage branch-id id frozen))
+                    invariant/read-view
+                    (fn [& _] (throw (AssertionError. "Isolated edits must not scan the whole branch")))]
         (is (= 2 (rewrite ctx new)))
-        (is (= 2 @reads) "Each edited reference gets one fresh preimage"))
+        (is (= (frequencies [[branch edge old-id] [branch second-edge old-id]])
+               (frequencies @preimages))
+            "Each reference supplies its own authorized preimage before replacement"))
       (is (= :stored-input-changed
              (try ((:invoke queued) args ctx)
                   (catch clojure.lang.ExceptionInfo error (:code (ex-data error)))))))

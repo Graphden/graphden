@@ -18,9 +18,7 @@
     (java.time
       Instant)
     (java.util
-      UUID)
-    (java.util.concurrent.atomic
-      AtomicReferenceArray)))
+      UUID)))
 
 
 (def snapshot-entities
@@ -117,19 +115,19 @@
                       (recur (inc i)))))))))
 
 
-(def ^:private ^AtomicReferenceArray simple-keywords (AtomicReferenceArray. 1024))
+(def ^:private simple-keywords (vec (repeatedly 1024 #(volatile! nil))))
 
 
 (defn- simple-keyword-key?
   [k]
   ;; Repeated row keys dominate comparisons across route snapshots. Cache
   ;; only short, already checked keywords. A hash collision is a cache miss.
-  (let [i (bit-and (hash k) 1023)]
-    (or (identical? k (AtomicReferenceArray/.get simple-keywords i))
+  (let [entry (nth simple-keywords (bit-and (hash k) 1023))]
+    (or (identical? k @entry)
         (let [label (name k) ns-name (namespace k)]
           (when (and (simple-segment? label) (or (nil? ns-name) (simple-segment? ns-name)))
             (when (<= (+ (count label) (count ns-name)) 64)
-              (AtomicReferenceArray/.set simple-keywords i k))
+              (vreset! entry k))
             true)))))
 
 

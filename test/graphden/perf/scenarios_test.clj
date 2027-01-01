@@ -25,16 +25,21 @@
    budget should send you to `bb perf`, not to a red test suite."
   (:require
     [clojure.test :refer [deftest is testing use-fixtures]]
+    [graphden.auth.provider :as auth]
     [graphden.crud.test-autorun :as autorun]
+    [graphden.executor.browser-source :as source]
     [graphden.executor.composition.interface :as fn-composition]
     [graphden.executor.interface :as exec]
     [graphden.executor.registry.core :as registry-core]
     [graphden.executor.test-setup :as setup]
+    [graphden.input.authoring-principal :as principal]
+    [graphden.input.route-mounts :as mounts]
     [graphden.packages.loader :as pkg]
     [graphden.perf.calibrate :as cal]
     [graphden.perf.sql :as psql]
     [graphden.system.branch-router :as br]
     [graphden.system.branch-router.epoch :as br-epoch]
+    [graphden.test-infra.graph-harness :as gh]
     [graphden.test-infra.shared-bootstrap :as sb]))
 
 
@@ -78,6 +83,7 @@
            ;; endpoint at all. Before the platform tests existed the pass
            ;; found nothing to run, which is why this never fired.
            (binding [*graph* graph
+                     gh/*graph* (assoc graph ::gh/handlers (atom {}))
                      br-epoch/*epoch-check-ttl-ms* (* 24 60 60 1000)
                      autorun/*auto-run?* false]
              ;; Calibrate once, here, against the same pool the scenarios use — a
@@ -152,10 +158,10 @@
   (testing "scope=tree — the sidebar's first paint"
     (let [{:keys [queries statements]}
           (record-min! :sql/graph-entities-tree
-                       #(setup/via-graph *graph* :all-entities-handler
-                                         {:request-method :get
-                                          :uri "/api/graph/entities"
-                                          :query-params {"scope" "tree"}})
+                       #(gh/dispatch :api-entities "/entities" :all-entities-handler
+                                     {:request-method :get
+                                      :uri "/api/graph/entities"
+                                      :query-params {"scope" "tree"}})
                        3)]
       ;; No assertion on the number — `perf/budgets.edn` owns that, so the
       ;; budget lives in one reviewable place instead of being spread across
@@ -209,16 +215,25 @@
       (is (pos? queries)))))
 
 
+(defn- create-fn
+  [request]
+  (let [token (str (random-uuid))
+        context (assoc (:ctx *graph*) :auth-provider (auth/single-token-provider token))
+        request (assoc-in request [:headers "authorization"] (str "Bearer " token))]
+    (principal/with-standalone-request context request
+                                       #(gh/dispatch :entity-create "/:type" :create-entity-handler request))))
+
+
 (deftest ^:perf fn-create-sql-cost
   (testing "creating one :fn — the write path that used to re-read the graph"
     (let [{:keys [queries result]}
           (record! :sql/create-fn
-                   #(setup/via-graph *graph* :process-create-entity
-                                     {:uri "/api/entities/fn"
-                                      :request-method :post
-                                      :body (str "name=perf-probe-" (random-uuid))
-                                      :headers {"content-type"
-                                                "application/x-www-form-urlencoded"}}))]
+                   #(create-fn
+                      {:uri "/api/entities/fn"
+                       :request-method :post
+                       :body (str "name=perf-probe-" (random-uuid))
+                       :headers {"content-type"
+                                 "application/x-www-form-urlencoded"}}))]
       ;; Assert the operation SUCCEEDED before believing its cost. A scenario
       ;; that quietly 400s does no work, measures zero queries, and sails under
       ;; any budget — a perf suite that reports "free" for an endpoint that is
@@ -238,9 +253,9 @@
     ;; same whether it finds anything or not, which is the whole point.
     (let [{:keys [queries result statements]}
           (record! :sql/list-secrets
-                   #(setup/via-graph *graph* :list-secrets-handler
-                                     {:uri "/api/secrets"
-                                      :request-method :get}))]
+                   #(gh/dispatch :api-secrets-root "/secrets" :list-secrets-handler
+                                 {:uri "/api/secrets"
+                                  :request-method :get}))]
       (is (= 200 (:status result))
           "the read must succeed, or its query count means nothing")
       (is (pos? queries))
@@ -278,41 +293,30 @@
     ;; catch is covered by the three scenarios above; adding it here would
     ;; make the file unable to express a legitimate zero.
     (let [root-id (get (:all-name->id *graph*) :web-server)
-          request {:uri "/api/graph/layout"
-                   :request-method :post
-                   :body (str "{\"fn-id\":\"" root-id "\"}")
-                   :headers {"content-type" "application/json"}}
-          {:keys [result]}
-          (record! :sql/graph-layout
-                   #(setup/via-graph *graph* :_layout-api-handler request))]
+          ctx (:ctx *graph*)
+          serve (source/with-context-snapshot
+                  ctx (:storage ctx)
+                  #(mounts/prepare-route-method ctx %1 %2 (get (:all-name->id *graph*) :layout-api) nil))
+          request (gh/json-req "/api/graph/layout" {:root-id (str root-id) :expansions {}})
+          {:keys [result]} (record! :sql/graph-layout #(serve request))]
       (is (= 200 (:status result))
           "the layout must succeed, or its query count means nothing"))))
 
 
-;; How many named fns `package-sync-sql-cost` re-syncs. The count it records
-;; must not grow with this number — that is the invariant the budget holds.
 (def ^:private bundle-size 40)
 
 
+(defn- bundle-declaration
+  [i]
+  {:name (keyword (str "perf-sync-" i)) :namespace "perf.bundle" :type {:value :int}})
+
+
 (deftest ^:perf package-sync-sql-cost
-  ;; Re-syncing a bundle of named fn-defs the way the boot package sync
-  ;; does (namespace upsert → `sync-fns-to-storage!`) — what every boot
-  ;; pays per module, and what MCP `upsert-fn-defs` / registry install pay
-  ;; under their seal check. The write path's resolved-view collision guard
-  ;; used to run PER ROW: one advisory lock and one `fn-version WHERE name =
-  ;; ?` per named fn (plus a resolve per same-named candidate), and one lock
-  ;; per list-item binding — ~12k sequential round trips on a full boot
-  ;; sync. It is batched now: one lock statement, one version query, one
-  ;; resolve for the whole batch. The measured (second) call is the
-  ;; steady-state re-sync of an existing bundle, i.e. the boot path.
-  (testing "re-syncing 40 named fns"
+  ;; The standalone declaration writer stores named type rows. Exercise its
+  ;; collision guard and verify that the SQL count stays flat at twice the size.
+  (testing "re-syncing 40 named type declarations"
     (let [storage (:storage *graph*)
-          defs (mapv (fn [i]
-                       {:name (keyword (str "perf-sync-" i))
-                        :namespace "perf.bundle"
-                        :parent :const
-                        :args {:value i}})
-                     (range bundle-size))
+          defs (mapv bundle-declaration (range bundle-size))
           {:keys [queries result statements]}
           (record! :sql/package-sync
                    #(fn-composition/sync-fns-to-storage!
@@ -338,11 +342,7 @@
       ;; the larger bundle before measuring, as record! does above; record
       ;; only the original size so the budget counter is not accumulated.
       (let [larger-defs (into defs
-                              (map (fn [i]
-                                     {:name (keyword (str "perf-sync-" i))
-                                      :namespace "perf.bundle"
-                                      :parent :const
-                                      :args {:value i}}))
+                              (map bundle-declaration)
                               (range bundle-size (* 2 bundle-size)))
             larger (psql/measure
                      (datasource-of storage)
@@ -369,24 +369,24 @@
   ;; run before it, this scenario handed layout one cold read (gate).
   (testing "POST /api/branches/main/merge for a fork carrying one new fn"
     (let [feat (str "perf-merge-" (random-uuid))
-          created (setup/via-graph *graph* :create-branch-handler
-                                   {:request-method :post :uri "/api/branches"
-                                    :headers {"content-type" "application/json"}
-                                    :body (str "{\"name\":\"" feat "\"}")})
+          created (gh/dispatch :api-branches-root "/branches" :create-branch-handler
+                               {:request-method :post :uri "/api/branches"
+                                :headers {"content-type" "application/json"}
+                                :body (str "{\"name\":\"" feat "\"}")})
           ident (get (:all-name->id *graph*) :const)
-          probe (setup/via-graph *graph* :process-create-entity
-                                 {:uri "/api/entities/fn" :request-method :post
-                                  :headers {"content-type" "application/x-www-form-urlencoded"
-                                            "x-graphden-branch" feat}
-                                  :body (str "name=perf-merge-probe&parent-ids=" ident)})
+          probe (create-fn
+                  {:uri "/api/entities/fn" :request-method :post
+                   :headers {"content-type" "application/x-www-form-urlencoded"
+                             "x-graphden-branch" feat}
+                   :body (str "name=perf-merge-probe&parent-ids=" ident)})
           {:keys [queries result]}
           (record! :sql/merge-fork
-                   #(setup/via-graph *graph* :merge-branch-handler
-                                     {:request-method :post
-                                      :uri "/api/branches/main/merge"
-                                      :headers {"content-type" "application/json"}
-                                      :body (str "{\"source\":\"" feat "\"}")
-                                      :path-params {:ref "main"}}))]
+                   #(gh/dispatch :api-branch-merge "/branches/:ref/merge" :merge-branch-handler
+                                 {:request-method :post
+                                  :uri "/api/branches/main/merge"
+                                  :headers {"content-type" "application/json"}
+                                  :body (str "{\"source\":\"" feat "\"}")
+                                  :path-params {:ref "main"}}))]
       (is (= 200 (:status created)) "the fork was created")
       (is (= 200 (:status probe)) "the probe fn landed on the fork")
       (is (= 200 (:status result))

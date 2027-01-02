@@ -336,7 +336,7 @@
 
 
 (deftest cold-ctx-type-refresh-primes-the-graph-cache
-  (testing "a full-clear invalidation on a ctx nothing has compiled reads the graph once for the type refresh — and that read primes `:graph-cache`, so the NEXT write takes the cache instead of reading again (a fresh pod paid the read on every merge)."
+  (testing "cold writes reuse declarations and defer binding reads until the first dependency walk"
     (let [storage (setup/create-test-storage)]
       (try
         (let [{:keys [composed-fn]} (setup/setup-add-function! storage)
@@ -345,13 +345,18 @@
               before (counters/snapshot)]
           (is (nil? @(:graph-cache c)) "cold: nothing compiled, nothing cached")
           (ctx/invalidate-graph-cache! c #{(:id composed-fn)})
-          (is (= 1 (get (counters/delta-since before) :registry/delta-read-graph 0))
-              "the cold path read the graph once")
-          (is (some? @(:graph-cache c)) "…and left it in the cache")
+          (is (= 1 (:registry/alias-read-declarations (counters/delta-since before))))
+          (is (seq (:fns @(:graph-cache c))))
+          (is (not (contains? @(:graph-cache c) :input-edges)))
           (let [mid (counters/snapshot)]
             (ctx/invalidate-graph-cache! c #{(:id composed-fn)})
-            (is (zero? (get (counters/delta-since mid) :registry/delta-read-graph 0))
-                "the second write took the cache")))
+            (is (zero? (get (counters/delta-since mid) :registry/alias-read-declarations 0)))
+            (is (zero? (get (counters/delta-since before) :registry/delta-read-graph 0)))
+            (is (not (contains? @(:graph-cache c) :input-edges)))
+            (let [complete (runtime/graph-snapshot c)]
+              (is (contains? complete :input-edges))
+              (is (identical? complete (runtime/graph-snapshot c)))
+              (is (= 1 (:registry/delta-read-graph (counters/delta-since before)))))))
         (finally
           (sp/close storage))))))
 

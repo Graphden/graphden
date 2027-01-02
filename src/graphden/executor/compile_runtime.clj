@@ -258,7 +258,12 @@
           ;; A declaration-only read can prime this cache before first compile.
           (if (contains? cached :input-edges)
             cached
-            (assoc cached :input-edges (refs/dependency-edges (sp/query-entities storage :input-binding {}))))))
+            (let [complete (assoc cached :input-edges (refs/dependency-edges (sp/query-entities storage :input-binding {})))]
+              ;; Completing a declaration snapshot still scans the binding table.
+              (counters/count! :registry/delta-read-graph)
+              ;; Do not overwrite a graph spliced during the read.
+              (compare-and-set! (:graph-cache ctx) cached complete)
+              complete))))
       (let [graph (do (counters/count! :registry/delta-read-graph)
                       (fresh-graph-snapshot storage (:executor-orgs ctx)))]
         ;; The read IS the cache's fill (same handle, same shape): prime
@@ -456,7 +461,16 @@
    closures are also stale at that point but they're rebuilt
    on-demand by the next `execute` (via `registry`'s lazy fallback)."
   [ctx]
-  (let [graph (graph-in-hand ctx (compile-storage ctx))]
+  (let [orgs (:executor-orgs ctx)
+        cache (when (nil? orgs) (:graph-cache ctx))
+        ;; Alias resolution needs declarations, never binding payloads.
+        ;; A later dependency walk will add the input edges on demand.
+        graph (or (some-> cache deref)
+                  (let [q (shard-reader (compile-storage ctx) orgs)
+                        declarations {:fns (q :fn) :slots (q :slot) :fn-slots (q :fn-slot)}]
+                    (counters/count! :registry/alias-read-declarations)
+                    (when cache (compare-and-set! cache nil declarations))
+                    declarations))]
     (register-storage-type-aliases! ctx graph)
     graph))
 

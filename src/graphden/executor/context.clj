@@ -138,10 +138,9 @@
             ;; these caches are keyed by maps downstream — result order is
             ;; not load-bearing.
             fresh-fn-slots (vec (sp/query-entities storage :fn-slot {:fn-id (vec ids)}))
-            edges (if (contains? cached :input-edges)
+            edges (when (contains? cached :input-edges)
                     (into (filterv (complement of-changed?) (:input-edges cached))
-                          (refs/dependency-edges (sp/query-entities storage :input-binding {:fn-id (vec ids)})))
-                    (refs/dependency-edges (sp/query-entities storage :input-binding {})))
+                          (refs/dependency-edges (sp/query-entities storage :input-binding {:fn-id (vec ids)}))))
             ;; An existing slot's forwarding source can change on a public
             ;; base-to-graph upgrade. Re-read current owned slots, including
             ;; UUIDs already in the cache, and replace those rows by ID.
@@ -151,14 +150,14 @@
                             (vec (vals (sp/read-entities storage :slot current-slot-ids)))
                             [])]
         (reset! cache
-                {:fns (into (filterv #(not (contains? ids (:id %))) (:fns cached))
-                            fresh-fns)
-                 :slots (into (filterv #(not (contains? current-slot-id-set (:id %)))
-                                       (:slots cached))
-                              current-slots)
-                 :fn-slots (into (filterv (complement of-changed?) (:fn-slots cached))
-                                 fresh-fn-slots)
-                 :input-edges edges})
+                (cond-> {:fns (into (filterv #(not (contains? ids (:id %))) (:fns cached))
+                                    fresh-fns)
+                         :slots (into (filterv #(not (contains? current-slot-id-set (:id %)))
+                                               (:slots cached))
+                                      current-slots)
+                         :fn-slots (into (filterv (complement of-changed?) (:fn-slots cached))
+                                         fresh-fn-slots)}
+                  edges (assoc :input-edges edges)))
         true))))
 
 

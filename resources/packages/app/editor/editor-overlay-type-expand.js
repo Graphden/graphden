@@ -683,7 +683,9 @@ function installInlinePositionListeners() {
 // at load so the tour's own listener sees the preventDefault.
 document.addEventListener('keydown', (e) => {
   if (e.key !== 'Escape' || e.defaultPrevented) return;
-  // A nested dialog may register its Escape listener after this one.
+  // The function picker handles Escape on document when focus is outside
+  // its search box. Its listener runs later and needs the live draft anchor.
+  if (document.querySelector('.fn-picker-popover')) return;
   if (typeof hasVisiblePopover === 'function' && hasVisiblePopover()) return;
   if (![...inlineHostsByPath.values()].some(host => host.style.display !== 'none')) return;
   hideAllInlineHosts();

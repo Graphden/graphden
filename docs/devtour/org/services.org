@@ -262,13 +262,13 @@ Plans one control tick without performing moves. Unassigned [[file:glossary.org:
 :PROPERTIES:
 :CUSTOM_ID: services/run-tick!
 :FILE: src/graphden/fleet/control_loop.clj
-:LINE: 191
+:LINE: 196
 :MINS: 2.6
 :END:
 
 Reads current [[file:glossary.org::#term/fleet][cells]] and placements, calls ~plan-tick~, then applies planned assignments and moves through the supplied ~move-fn~. The leader-controlled component invokes this side-effecting control loop periodically.
 
-- source :: [[file:../../../src/graphden/fleet/control_loop.clj::(defn run-tick!][src/graphden/fleet/control_loop.clj:191]]
+- source :: [[file:../../../src/graphden/fleet/control_loop.clj::(defn run-tick!][src/graphden/fleet/control_loop.clj:196]]
 - same file :: [[file:services.org::#services/plan-tick][plan-tick]]
 
 * 22. move-cell!

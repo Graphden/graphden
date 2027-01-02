@@ -27,13 +27,13 @@ Tests whether the current request has platform-level context rather than an orga
 :PROPERTIES:
 :CUSTOM_ID: platform/notify!
 :FILE: src/graphden/tenancy/context.clj
-:LINE: 358
+:LINE: 367
 :MINS: 1.0
 :END:
 
 Passes a domain event to an installed notification handler, such as a package-moderation decision. The [[file:glossary.org::#term/integrant][addon]] decides recipients and delivery. With no handler the event is ignored; delivery failure does not reverse the domain write.
 
-- source :: [[file:../../../src/graphden/tenancy/context.clj::(defn notify!][src/graphden/tenancy/context.clj:358]]
+- source :: [[file:../../../src/graphden/tenancy/context.clj::(defn notify!][src/graphden/tenancy/context.clj:367]]
 - same file :: [[file:platform.org::#platform/platform-tier?][platform-tier?]], [[file:constellation.org::#constellation/install-org-cap-fn!][install-org-cap-fn!]], [[file:constellation.org::#constellation/tenancy-addon-active?][tenancy-addon-active?]]
 
 * 3. single-token-provider
@@ -52,13 +52,13 @@ Provides core's single-token [[file:glossary.org::#term/auth][authentication]] b
 :PROPERTIES:
 :CUSTOM_ID: platform/cloud-forbidden-effects
 :FILE: src/graphden/executor/compile_runtime.clj
-:LINE: 1388
+:LINE: 1415
 :MINS: 2.9
 :END:
 
 Lists [[file:glossary.org::#term/effect][effects]] forbidden for sandboxed graph execution, including environment, I/O, network, process, and raw SQL access. Core's ~record-effect!~ enforces the currently allowed set; the [[file:glossary.org::#term/integrant][addon]] selects that set. ~:raw-sql~ is separate from controlled database operations.
 
-- source :: [[file:../../../src/graphden/executor/compile_runtime.clj::(def cloud-forbidden-effects][src/graphden/executor/compile_runtime.clj:1388]]
+- source :: [[file:../../../src/graphden/executor/compile_runtime.clj::(def cloud-forbidden-effects][src/graphden/executor/compile_runtime.clj:1415]]
 - same file :: [[file:executor.org::#executor/execute~2][execute]], [[file:executor.org::#executor/registry][registry]], [[file:executor.org::#executor/rebuild!][rebuild!]], [[file:executor.org::#executor/record-effect!][record-effect!]]
 - referenced from :: [[file:executor.org::#executor/record-effect!][record-effect!]]
 

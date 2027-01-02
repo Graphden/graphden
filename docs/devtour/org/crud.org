@@ -136,13 +136,13 @@ The MCP handler tests a command result and then reports success or failure. Thes
 :PROPERTIES:
 :CUSTOM_ID: crud/execute-presentation
 :FILE: src/graphden/crud/structured_run.clj
-:LINE: 189
+:LINE: 190
 :MINS: 0.7
 :END:
 
 Runs an installed renderer or editor registry in the caller's authorized graph. Keep this context when testing a presentation. Running the graph function alone omits the installed dependencies and the branch access checks.
 
-- source :: [[file:../../../src/graphden/crud/structured_run.clj::(defn execute-presentation][src/graphden/crud/structured_run.clj:189]]
+- source :: [[file:../../../src/graphden/crud/structured_run.clj::(defn execute-presentation][src/graphden/crud/structured_run.clj:190]]
 
 * 11. create-entity
 :PROPERTIES:
@@ -215,13 +215,13 @@ Repeats structural validation under the semantic writer guard, then creates the 
 :PROPERTIES:
 :CUSTOM_ID: crud/type-check-fn-after-mutation!
 :FILE: src/graphden/crud/type_check.clj
-:LINE: 738
+:LINE: 751
 :MINS: 5.2
 :END:
 
 Reconstructs and checks the changed function, updating branch-specific diagnostics. ~:reject-secret?~ marks secret-related failures for the caller to reject instead of storing them as ordinary warnings. The following ~type-check-fn-and-dependents!~ also checks direct callers using the compiler's reverse dependency index.
 
-- source :: [[file:../../../src/graphden/crud/type_check.clj::(defn type-check-fn-after-mutation!][src/graphden/crud/type_check.clj:738]]
+- source :: [[file:../../../src/graphden/crud/type_check.clj::(defn type-check-fn-after-mutation!][src/graphden/crud/type_check.clj:751]]
 - see also :: [[file:types.org::#types/check-fn-def!][check-fn-def!]]
 - referenced from :: [[file:editor.org::#editor/writeBindingFields][writeBindingFields]]
 
@@ -395,13 +395,13 @@ Finds tests affected by a write through reverse dependencies. It selects tests w
 :PROPERTIES:
 :CUSTOM_ID: crud/graph-list-env
 :FILE: src/graphden/crud/entities/list.clj
-:LINE: 459
+:LINE: 460
 :MINS: 3.5
 :END:
 
 Builds a shared lazy read environment over the graph cache. Separate projections produce namespace trees, function lists, searches, subtrees, or a full graph listing. Server-assigned roles distinguish types from functions. This is the shared data source behind editor list refreshes.
 
-- source :: [[file:../../../src/graphden/crud/entities/list.clj::(defn- graph-list-env][src/graphden/crud/entities/list.clj:459]]
+- source :: [[file:../../../src/graphden/crud/entities/list.clj::(defn- graph-list-env][src/graphden/crud/entities/list.clj:460]]
 
 * 31. view-members
 :PROPERTIES:

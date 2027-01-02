@@ -324,15 +324,22 @@ async function exerciseComputed(page, reach, sampleCard, sample, branch) {
 
   const initial = await readInput(page, sample.id);
   assert.notEqual(initial['run-available'], true);
-  const unchecked = await inputCommand(page, 'preview', {
-    'fn-id': sample.id, action: 'bind', path: ['profile'], 'ref-fn-id': refs.builder,
-  });
-  assert.equal(unchecked.status, 422, JSON.stringify(unchecked.body));
+  // The builder is valid even while the callback is still open. Preview
+  // must reject a text result for this record field and commit neither.
+  const profile = {'fn-id': sample.id, action: 'bind', path: ['profile'], 'ref-fn-id': refs.builder};
+  const wrongType = await inputCommand(page, 'preview', {...profile, 'ref-fn-id': refs.callback});
+  assert.equal(wrongType.status, 422, JSON.stringify(wrongType.body));
+  const pending = await inputCommand(page, 'preview', profile);
+  assert.equal(pending.status, 200, JSON.stringify(pending.body));
+  assert.equal(pending.body.ok, true);
+  assert.ok(pending.body['expected-state']);
   assert.deepEqual(await readInput(page, sample.id), initial);
   await openDisclosure(sampleCard.getByRole('button', {name: 'Remaining inputs', exact: true}), 'Enter');
   await openDisclosure(page.getByRole('button', {name: /^style — Type:/}));
   const callback = await bindFunction(page, reach, 'style.callback', 'Bind the callback', 'decorate-greeting-input', refs.callback);
   await reach('Find the builder destination');
+  const stale = await inputCommand(page, 'apply', {...profile, 'expected-state': pending.body['expected-state']});
+  assert.equal(stale.status, 409, JSON.stringify(stale.body));
   await openDisclosure(sampleCard.getByRole('button', {name: 'Structured inputs', exact: true}), 'Enter');
   const builder = await bindFunction(page, reach, 'profile', 'Bind the profile builder', 'build-greeting-profile', refs.builder);
   await reach('Run from three named inputs');

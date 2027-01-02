@@ -108,8 +108,8 @@ test.describe('Editor — visual baselines', () => {
     await waitForGraphRendered(page);
 
     // A public callable argument can be inspected before a value exists.
-    await domClick(page.getByRole('button', {name: 'Declared inputs (read-only)'}));
-    const fields = page.getByRole('group', {name: 'Declared inputs (read-only)'});
+    await domClick(page.getByRole('button', {name: 'Remaining inputs', exact: true}));
+    const fields = page.getByRole('group', {name: 'Remaining inputs', exact: true});
     await expect(fields.locator('.type-inline-label')).toHaveText(['map', 'key', 'value']);
     await expect(fields.getByRole('button', {name: /Bind|Rename/})).toHaveCount(0);
     const badge = page.locator('.arg-type-provenance').first();

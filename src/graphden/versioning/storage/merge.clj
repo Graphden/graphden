@@ -455,32 +455,48 @@
     (set/union ancestor-set (or merge-sources #{}))))
 
 
+(defn- diff-scope
+  "The shared suffix of two live inheritance chains resolves identically.
+   Compare rows written on either divergent prefix, including sources merged
+   into a prefix. A source merged on both sides can have different cutoffs,
+   so subtracting the two visibility sets would miss real changes."
+  [storage source target]
+  (let [left (set (res/collect-branch-chain storage source))
+        right (set (res/collect-branch-chain storage target))
+        branches (set/union left right)
+        shared (set/intersection left right)
+        merges (when (seq branches)
+                 (sp/query-entities storage :branch-merge {:target-branch-id (vec branches)}))
+        visible (fn [chain]
+                  (into chain
+                        (keep (fn [{:keys [source-branch-id target-branch-id]}]
+                                (when (contains? chain target-branch-id) source-branch-id)))
+                        merges))]
+    {:source (visible left)
+     :target (visible right)
+     :candidates (visible (set/difference branches shared))}))
+
+
 (defn- touched-entities-by-side
-  "Combined source+target visibility scan. ONE query per entity-type
-   (4 total) against `WHERE :branch-id IN (source-vis ∪ target-vis)`,
-   then partitions client-side. Rows on branches present in BOTH chains
-   (e.g. the shared `main` ancestor) contribute to both sides
-   correctly. Returns `{entity-name {:source #{eid} :target #{eid}}}`."
-  [base-storage source-vis target-vis]
-  (let [union-branches (vec (set/union source-vis target-vis))]
+  "Keep the original presence test on both sides, including tombstones.
+   Only read shared history for IDs with a potentially different winner."
+  [storage {:keys [source target candidates]}]
+  (let [common (set/difference (set/intersection source target) candidates)]
     (reduce-kv
       (fn [acc entity-name {:keys [version-entity version-id-field]}]
-        (let [vs (sp/query-entities base-storage version-entity
-                                    {:branch-id union-branches})
-              partitioned
-              (reduce
-                (fn [m v]
-                  (let [eid (get v version-id-field)
-                        bid (:branch-id v)
-                        m (if (contains? source-vis bid)
-                            (update m :source conj eid)
-                            m)]
-                    (if (contains? target-vis bid)
-                      (update m :target conj eid)
-                      m)))
-                {:source #{} :target #{}}
-                vs)]
-          (assoc acc entity-name partitioned)))
+        (let [rows (when (seq candidates)
+                     (sp/query-entities storage version-entity {:branch-id (vec candidates)}))
+              ids (into #{} (map version-id-field) rows)
+              inherited (when (and (seq ids) (seq common))
+                          (sp/query-entities storage version-entity
+                                             {:branch-id (vec common) version-id-field (vec ids)}))
+              shared-ids (into #{} (map version-id-field) inherited)
+              present (fn [visible]
+                        (into shared-ids
+                              (comp (filter #(contains? visible (:branch-id %)))
+                                    (map version-id-field))
+                              rows))]
+          (assoc acc entity-name {:source (present source) :target (present target)})))
       {}
       res/entity-config)))
 
@@ -488,10 +504,9 @@
 (defn diff-branches
   "Resolved-view diff between `source-branch-id` and `target-branch-id`.
 
-   For every versioned entity-type, finds every entity-id that has at
-   least one version record on EITHER branch's ancestor chain, then
-   resolves each on both branches. An entry is included only when the
-   resolved views actually differ.
+   Resolve only entities touched outside the common inheritance chain,
+   including changes introduced by merges. An entry is included only
+   when the resolved views actually differ.
 
    `resolve-entities-batch` returns the bare identity row when an
    entity has no version on the chain (used by the executor for
@@ -517,9 +532,8 @@
    every merge that landed on any ancestor. Mirrors the resolver's
    two-hop algorithm exactly."
   [base-storage source-branch-id target-branch-id]
-  (let [source-vis (branch-visibility-ids base-storage source-branch-id)
-        target-vis (branch-visibility-ids base-storage target-branch-id)
-        touched (touched-entities-by-side base-storage source-vis target-vis)
+  (let [scope (diff-scope base-storage source-branch-id target-branch-id)
+        touched (touched-entities-by-side base-storage scope)
         touched-source (reduce-kv (fn [m k v] (assoc m k (:source v))) {} touched)
         touched-target (reduce-kv (fn [m k v] (assoc m k (:target v))) {} touched)
         all-touched (merge-with set/union touched-source touched-target)

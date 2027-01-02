@@ -428,10 +428,19 @@
             main-late (sp/create-entity v :fn {:name "diff-main-late" :parent-ids []
                                                :description "h-main"})]
         (testing "source=feature, target=main"
-          (let [{:keys [diffs]} (mrg/diff-branches base (:id feature) main-id)
+          (let [resolved (atom #{})
+                resolve-batch res/resolve-entities-batch
+                {:keys [diffs]} (with-redefs [res/resolve-entities-batch
+                                              (fn [storage entity rows branch]
+                                                (swap! resolved into (map :id rows))
+                                                (resolve-batch storage entity rows branch))]
+                                  (mrg/diff-branches base (:id feature) main-id))
                 by-id (group-by :entity-id diffs)
                 shared-entry (first (get by-id (:id shared)))
                 feat-entry   (first (get by-id (:id feat-only)))]
+            (is (contains? @resolved (:id shared)))
+            (is (not (contains? @resolved (:id main-late)))
+                "shared history is excluded before batch resolution")
             (is (some? shared-entry))
             (is (= :modified (:change shared-entry)))
             (is (= "edited-on-feature"

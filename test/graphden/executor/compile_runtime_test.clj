@@ -442,6 +442,21 @@
       (finally (sp/close storage)))))
 
 
+(deftest cell-graph-respects-shards-and-cold-roots
+  (let [root (random-uuid)
+        row {:id root}
+        cached {:fns {root row} :input-edges []}
+        read-cell (fn [graph orgs id]
+                    (#'cr/cell-graph {:graph-cache (atom graph) :executor-orgs orgs} :storage id))]
+    (binding [cr/*impl-override* {:read-graph (fn [storage orgs] [storage orgs])}]
+      (is (identical? cached (read-cell cached nil root)))
+      (is (= [row] (:fns (read-cell (assoc cached :fns [row]) nil root))))
+      (is (= [:storage #{"tenant"}] (read-cell cached #{"tenant"} root)))
+      (is (= [:storage nil] (read-cell cached nil (random-uuid))))
+      (is (= [:storage nil] (read-cell (dissoc cached :input-edges) nil root)))
+      (is (= [:storage nil] (read-cell nil nil root))))))
+
+
 (deftest delta-recompile-reuses-graph-cache-test
   (let [storage (setup/create-test-storage)]
     (try

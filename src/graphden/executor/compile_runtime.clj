@@ -978,6 +978,20 @@
       (:forward-deps (deps/build-deps-state (graph-fn)))))
 
 
+(defn- cell-graph
+  "Use the compiler's complete unsharded graph for known cells. A newly
+   assigned root may arrive before its invalidation, so misses still read
+   storage. The cell compiler separately checks its authorized snapshot."
+  [ctx storage root]
+  (let [orgs (:executor-orgs ctx)
+        cached (when (nil? orgs) (some-> (:graph-cache ctx) deref))
+        fns (:fns cached)]
+    (if (and (contains? cached :input-edges)
+             (if (map? fns) (contains? fns root) (some #(= root (:id %)) fns)))
+      cached
+      (fresh-graph-snapshot storage orgs))))
+
+
 (defn load-cell!
   "Compile a CELL — a root fn + its transitive forward ref-closure
    (docs/FLEET_RFC.md §3) — INTO the ctx's compiled registry, ON TOP of
@@ -1002,8 +1016,7 @@
            storage (compile-storage ctx)
            epoch (some-> (:invalidation-count ctx) deref)
            {:keys [graph fns-map lookups]}
-           (prep-compile-inputs
-             ctx (fresh-graph-snapshot storage (:executor-orgs ctx)))
+           (prep-compile-inputs ctx (cell-graph ctx storage root-fn-id))
            ;; Type declarations share the function index. They may describe
            ;; inputs, but cannot themselves be served as executable roots.
            cell (if (and compile-cell (nil? (:input-type-fn-id (get fns-map root-fn-id))))

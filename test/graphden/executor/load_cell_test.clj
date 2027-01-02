@@ -69,7 +69,8 @@
         (is (= 42 (cr/execute ctx (:id root) {}))))
 
       (testing "loading the second cell adds it without dropping the first"
-        (command/load-cell! ctx (:id other))
+        (binding [cr/*impl-override* {:read-graph (fn [& _] (throw (AssertionError. "Repeated full graph read")))}]
+          (command/load-cell! ctx (:id other)))
         (is (contains? @(:compiled-registry ctx) (:id root)) "first cell still loaded")
         (is (= 99 (cr/execute ctx (:id other) {})) "second cell executes")
         (is (= 42 (cr/execute ctx (:id root) {})) "first cell still executes"))

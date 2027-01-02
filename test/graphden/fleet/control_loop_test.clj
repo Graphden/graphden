@@ -90,7 +90,23 @@
    pending-execution count per org (for cell-weight's load term)."
   ([opts] (fleet-storage opts (atom [])))
   ([{:keys [app-routes placements pending]} queries]
-   (reify sp/StorageCRUD
+   (reify sp/StorageIntrospection
+     (current-entities [_] (throw (AssertionError. "No table scan during a tick")))
+
+     (current-enums [_] #{})
+
+     (current-enum-values [_ _] #{})
+
+     (schema-metadata [_] nil)
+
+     (current-fields
+       [_ entity]
+       (when (and (= entity :app-route) (some? app-routes))
+         {:org {:type :text} :handler-fn-id {:type :uuid}}))
+
+
+     sp/StorageCRUD
+
      (query-entities
        [_ en where]
        (swap! queries conj en)
@@ -145,6 +161,19 @@
     (is (= 1.0 (weight-of {})) "the scoped read sees no tenant load")
     (is (= 5.0 (weight-of {:load-storage raw}))
         "1 fn + the 4 pending executions read off the raw storage")))
+
+
+(deftest discovery-skips-absent-routes-and-idle-loads
+  (let [queries (atom [])
+        storage (fleet-storage {:pending {"acme" 2}} queries)]
+    (is (empty? (loop/discover-cells storage {} [])))
+    (is (empty? @queries))
+    (is (= [3.0] (mapv :weight (loop/discover-cells storage {} [{:org "acme" :entry-fn-id c1}]))))
+    (is (= [:fn-execution] @queries)))
+  (let [queries (atom [])
+        storage (fleet-storage {:app-routes {}} queries)]
+    (is (empty? (loop/discover-cells storage {} [])))
+    (is (= [:app-route] @queries))))
 
 
 (deftest discover-cells-tolerates-a-missing-app-route-entity

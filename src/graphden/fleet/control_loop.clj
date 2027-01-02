@@ -151,16 +151,21 @@
    (let [app-roots (keep (fn [r]
                            (when-let [h (:handler-fn-id r)]
                              {:org (:org r) :entry-fn-id h}))
-                         (safe-query storage :app-route {}))
+                         ;; PostgreSQL serves field lookups from the schema cache.
+                         ;; Avoid a failed query on every tick without the tenancy addon.
+                         (when (or (not (satisfies? sp/StorageIntrospection storage))
+                                   (seq (sp/current-fields storage :app-route)))
+                           (safe-query storage :app-route {})))
          placed-roots (map (fn [r] {:org (:org r) :entry-fn-id (:entry-fn-id r)})
                            placement-rows)
-         loads (metrics/pending-loads (or load-storage storage))]
+         roots (distinct (concat app-roots placed-roots))
+         loads (when (seq roots) (metrics/pending-loads (or load-storage storage)))]
      (map (fn [{:keys [org entry-fn-id]}]
             (cond-> {:org org
                      :entry-fn-id entry-fn-id
                      :weight (metrics/cell-weight forward-deps entry-fn-id (get loads org 0))}
               with-closure? (assoc :closure (metrics/cell-closure forward-deps entry-fn-id))))
-          (distinct (concat app-roots placed-roots))))))
+          roots))))
 
 
 (defn scope-cells

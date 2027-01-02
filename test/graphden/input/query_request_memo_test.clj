@@ -1,6 +1,7 @@
 (ns ^:serial graphden.input.query-request-memo-test
   (:require
     [clojure.test :refer [deftest is]]
+    [clojure.walk :as walk]
     [graphden.crud.entities :as entities]
     [graphden.executor.compile-runtime :as executor]
     [graphden.input.hof-memo :as hof-memo]
@@ -61,6 +62,25 @@
                    (assoc-in [:closures handler] {:scope fallback :parameters [] :call-sites []})
                    (assoc-in [:frame-layouts fallback] {:scopes #{fallback} :required-addresses #{}}))
         profiles #(hof-memo/profiles % analysis)]
+    (let [db (assoc-in paired [:scopes child :root-entry :effects] #{:db})
+          guarded (assoc-in db [:scopes child :root-entry :share-guarded-write?] true)
+          other [root [(random-uuid)]]]
+      (let [copy (partial walk/postwalk-replace {(peek (second try-scope)) (peek (second other))})
+            both (merge-with merge guarded (copy guarded))
+            check #(hof-memo/profiles % (update analysis :scopes merge (:scopes (copy analysis))))
+            keys-by-site (check both)]
+        (is (= 4 (count keys-by-site)))
+        (is (identical? (get-in keys-by-site [body :body]) (get-in keys-by-site [(copy body) :body])))
+        (is (empty? (check (assoc-in both [:expressions (copy method) :value] "post"))))
+        (is (empty? (check (assoc-in both [:expressions (copy url) :source] [[root []] [(random-uuid)]])))))
+      (is (empty? (profiles db)) "a bare once-per-input command cannot share its guard")
+      (is (= request (get-in (profiles guarded) [body :write])))
+      (is (empty? (::memo/request-scopes (memo/with-checked-hof-keys guarded analysis)))
+          "a guarded database command never shares across callback invocations")
+      (is (empty? (profiles (assoc-in guarded [:scopes fallback :root-entry :effects] #{:db})))
+          "the failure handler must be pure")
+      (is (empty? (profiles (assoc-in guarded [:scopes other] (get-in guarded [:scopes child]))))
+          "a separate unguarded write prevents sharing"))
     (is (empty? (profiles plan)))
     (is (= [source] (get-in (profiles paired) [body :external])))
     (is (= :on-throw (get-in (profiles paired) [handler :role])))

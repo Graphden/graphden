@@ -522,6 +522,7 @@
                    (:lazy-list-mode fn-def) (assoc :lazy-list-mode (:lazy-list-mode fn-def))
                    (:map-merge-arg fn-def) (assoc :map-merge-arg (:map-merge-arg fn-def))
                    (:forwards-arg fn-def) (assoc :forwards-arg (:forwards-arg fn-def))
+                   (true? (:share-guarded-write? fn-def)) (assoc :share-guarded-write? true)
                    (true? (:once-per-input? fn-def)) (assoc :once-per-input? true)
                    (:control-op fn-def) (assoc :control-op (:control-op fn-def))
                    (:collection-op fn-def) (assoc :collection-op (:collection-op fn-def))

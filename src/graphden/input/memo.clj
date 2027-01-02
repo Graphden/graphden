@@ -52,7 +52,7 @@
 (defn with-checked-hof-keys
   [plan analysis]
   (if-let [profiles (not-empty (hof-memo/profiles plan analysis))]
-    (let [requests (into #{} (keep (fn [[[scope] {:keys [role]}]] (when (= role :body) scope))) profiles)]
+    (let [requests (into #{} (keep (fn [[[scope] {:keys [role write]}]] (when (and (= role :body) (nil? write)) scope))) profiles)]
       (cond-> (assoc plan ::checked-hof-keys profiles)
         (seq requests) (assoc ::request-scopes requests)))
     plan))

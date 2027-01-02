@@ -11,7 +11,8 @@
   (and (= owner root) (<= (count prefix) (count path)) (= prefix (subvec path 0 (count prefix)))))
 
 
-(defn- coordinates
+(defn coordinates
+  "Index scopes by their unique sequence of creator ports. Reject ambiguous paths."
   [root local creators]
   (reduce (fn [paths scope]
             (if (= root scope)

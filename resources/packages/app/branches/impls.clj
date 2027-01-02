@@ -832,7 +832,7 @@
    :_merge-skipped-facts       merge-skipped-facts
    :_set-branch-policy         {:impl set-branch-policy! :taint-propagate? true}
    :set-branch-require-merge!  {:impl set-branch-require-merge! :taint-propagate? true}
-   :_set-branch-review-state {:impl _set-branch-review-state :taint-propagate? true}
+   :_set-branch-review-state {:impl _set-branch-review-state :share-guarded-write? true :taint-propagate? true}
    :_set-branch-archived-at {:impl _set-branch-archived-at :taint-propagate? true}
    :_patch-branch-review-policy {:impl _patch-branch-review-policy :taint-propagate? true}
    :_branch-int-value {:impl _branch-int-value :taint-propagate? true}

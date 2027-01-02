@@ -344,7 +344,7 @@
 
 (defn- native-capabilities
   "Only implementation metadata can opt into executor and compiler behavior."
-  [{:keys [share-read? once-per-input? eager-callbacks constructor-kind lookup-mode map-key-arg
+  [{:keys [share-read? once-per-input? share-guarded-write? eager-callbacks constructor-kind lookup-mode map-key-arg
            map-merge-arg lazy-list-mode forwards-arg control-op collection-op nil-fallback? boot-access
            request-body-reader? decodes-type? materialized-result?]}]
   (cond-> {}
@@ -359,6 +359,7 @@
     (simple-keyword? map-merge-arg) (assoc :map-merge-arg map-merge-arg)
     (simple-keyword? forwards-arg) (assoc :forwards-arg forwards-arg)
     (true? once-per-input?) (assoc :once-per-input? true)
+    (true? share-guarded-write?) (assoc :share-guarded-write? true)
     (some? control-op) (assoc :control-op control-op)
     (some? collection-op) (assoc :collection-op collection-op)
     (true? nil-fallback?) (assoc :nil-fallback? true)

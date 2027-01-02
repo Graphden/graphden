@@ -79,3 +79,49 @@ ctx.clearExecutionPathView();
 assert.equal(popup.style.display, 'none');
 assert.equal(stopped, 4, 'clearing the path disposes popup tracking');
 console.log('✓ latest trace value, capture absence/null, focus, visual viewport, anchor disposal');
+
+const layer = doc.createElement('div');
+layer.id = 'graph-layer';
+doc.body.appendChild(layer);
+const owner = doc.createElement('button');
+doc.body.appendChild(owner);
+ctx.selectedFnId = 'leaf';
+let generation = 1;
+ctx.graphTypeGeneration = () => generation;
+ctx.window.gdExecutionPathPanelNode = () => {
+  const panel = doc.createElement('div');
+  panel.className = 'path-view-panel';
+  const clear = doc.createElement('button');
+  clear.className = 'path-view-clear';
+  panel.appendChild(clear);
+  return panel;
+};
+function replaceCard() {
+  layer.textContent = '';
+  const card = doc.createElement('div');
+  card.className = 'node-overlay';
+  card.dataset.originalFnId = 'leaf';
+  layer.appendChild(card);
+  return card;
+}
+replaceCard();
+ctx.showExecutionPathView({entries}, owner);
+const restore = ctx.takeExecutionPathForRedraw();
+const replacement = replaceCard();
+restore();
+assert.equal(replacement.querySelectorAll('.path-trace-badge').length, 1);
+assert.equal(replacement.querySelectorAll('.path-value-badge').length, 1);
+assert.equal(doc.querySelectorAll('.path-view-panel').length, 1);
+for (const invalidate of [() => { generation++; }, () => { ctx.selectedFnId = 'other'; }, () => owner.remove()]) {
+  ctx.showExecutionPathView({entries}, owner);
+  invalidate();
+  const redraw = ctx.takeExecutionPathForRedraw();
+  replaceCard();
+  redraw();
+  assert(!doc.querySelector('.path-view-panel'));
+  assert(!doc.querySelector('.path-value-badge'));
+}
+ctx.showExecutionPathView({entries});
+assert.equal(ctx.takeExecutionPathForRedraw(), null);
+assert(!doc.querySelector('.path-view-panel'));
+console.log('✓ live path follows replacement cards only within the original run and graph');

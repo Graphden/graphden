@@ -5436,7 +5436,7 @@ body.editor-busy .fn-action-toolbar { cursor: progress; }
 .execute-history-row:last-child { border-bottom: 0; }
 .execute-history-row:hover { background: var(--hover-bg); }
 .execute-history-row-head {
-  display: flex; align-items: center; gap: 8px;
+  display: flex; flex-wrap: wrap; align-items: center; gap: 4px 8px;
   font-size: 0.6562rem;
   line-height: 1.4;
 }

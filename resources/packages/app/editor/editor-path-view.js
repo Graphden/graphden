@@ -243,7 +243,23 @@ document.addEventListener('keydown', (e) => {
   clearExecutionPathView();
 });
 
+// Layout can finish after the user opens a path. Keep it only for the
+// same live result, selection and graph generation (reset on auth change).
+let _activePath = null;
+function takeExecutionPathForRedraw() {
+  const active = _activePath;
+  clearExecutionPathView();
+  if (!active) return null;
+  return () => {
+    if (active.owner.isConnected && active.root === selectedFnId
+        && active.generation === graphTypeGeneration()) {
+      showExecutionPathView(active.trace, active.owner, false);
+    }
+  };
+}
+
 function clearExecutionPathView() {
+  _activePath = null;
   const layer = _pathViewLayer();
   if (layer) layer.classList.remove('path-view-active');
   document.querySelectorAll('.node-overlay.path-highlighted').forEach((el) => {
@@ -259,13 +275,16 @@ function clearExecutionPathView() {
 }
 
 
-function showExecutionPathView(pathTrace) {
+function showExecutionPathView(pathTrace, owner = null, fit = true) {
   clearExecutionPathView();
   const entries = pathTrace?.entries;
   if (!Array.isArray(entries) || entries.length === 0) return;
   const layer = _pathViewLayer();
   if (!layer) return;
 
+  if (owner) {
+    _activePath = {owner, trace: pathTrace, root: selectedFnId, generation: graphTypeGeneration()};
+  }
   const byFn = aggregatePathTrace(entries);
   const matched = new Set();
   layer.querySelectorAll('.node-overlay[data-original-fn-id]').forEach((overlay) => {
@@ -312,7 +331,7 @@ function showExecutionPathView(pathTrace) {
   // balloon; the ✕ clear leaves the viewport where the reader put it.
   const litNodeIds = new Set(Array.from(layer.querySelectorAll('.node-overlay.path-highlighted'))
     .map((el) => el.dataset.nodeId).filter(Boolean));
-  if (litNodeIds.size && typeof graphBoundingBox === 'function'
+  if (fit && litNodeIds.size && typeof graphBoundingBox === 'function'
       && typeof fitInVisibleArea === 'function') {
     const bb = graphBoundingBox(litNodeIds);
     if (bb) {
@@ -342,7 +361,7 @@ function appendPathViewAffordance(hostEl, pathTrace, fnId) {
   btn.title = 'Highlight the fns this run traversed, with per-fn timing badges';
   btn.addEventListener('click', (e) => {
     e.stopPropagation();
-    showExecutionPathView(pathTrace);
+    showExecutionPathView(pathTrace, btn);
   });
   row.appendChild(btn);
   hostEl.appendChild(row);

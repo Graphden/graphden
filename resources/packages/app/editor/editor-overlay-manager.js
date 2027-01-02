@@ -287,10 +287,8 @@ function createPlaceholderOverlay(node, container) {
  * Create all node overlays
  */
 function createNodeOverlays() {
-  // The execution-path view (editor-path-view.js) anchors badges +
-  // classes on the CURRENT overlay set — a rebuild invalidates that
-  // mapping, so the transient view clears rather than go stale.
-  if (typeof clearExecutionPathView === 'function') clearExecutionPathView();
+  const restorePath = typeof takeExecutionPathForRedraw === 'function'
+    ? takeExecutionPathForRedraw() : null;
 
   // Find the node that has active preview - we should NOT remove its overlay
   // to prevent mouseleave events during rebuild
@@ -349,6 +347,7 @@ function createNodeOverlays() {
   // Compare mode's ghost subtrees (the compared branch's side of a
   // replaced ref) hang off the real overlays — drawn after them.
   if (typeof gdDiffGhostsRender === 'function') gdDiffGhostsRender(container);
+  if (restorePath) restorePath();
 }
 
 // Gap (graph units) between the taxi bend and the label's left edge, so a

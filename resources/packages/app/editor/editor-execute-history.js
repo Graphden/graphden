@@ -103,7 +103,7 @@ function bindHistoryActions(panel, resultHostEl, opts) {
           { method: 'GET' });
         if (!r.ok) return;
         const row = await r.json();
-        showExecutionPathView(row['path-trace']);
+        showExecutionPathView(row['path-trace'], btn);
       } catch (_) {}
     });
   });

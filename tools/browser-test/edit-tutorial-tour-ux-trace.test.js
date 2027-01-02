@@ -39,6 +39,11 @@ const {
     const saved = await page.locator('body').getAttribute('data-gd-persisted-run');
     assert(saved && await treeButton.getAttribute('data-execution-id') === saved,
       'the highlighted tree belongs to the run just saved');
+    assert(await treeButton.evaluate(button => {
+      const row = button.closest('.execute-history-row').getBoundingClientRect();
+      const bounds = button.getBoundingClientRect();
+      return bounds.left >= Math.max(0, row.left) && bounds.right <= Math.min(innerWidth, row.right);
+    }), 'the tree action fits inside the inspector without horizontal scrolling');
     await treeButton.click();
     await waitTourTitle(page, 'Read the tree', 150000);
     const tree = await page.evaluate(() => ({

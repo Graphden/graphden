@@ -173,8 +173,11 @@
              [:graphden.services.reconciler/not-our-lock "not-our-lock"]
              [:graphden.services.reconciler/start-failed "start-failed"]]]
       (with-running sentinel
-        #(is (= expected (:state (call :running-state {:service-id %})))
-             (str sentinel " must not report as pending")))))
+        (fn [sid]
+          (is (= expected (:state (call :running-state {:service-id sid})))
+              (str sentinel " must not report as pending"))
+          (is (= {:stopper nil :started-at nil :start-attempts 0 :start-failed-at nil}
+                 (call :running-entry {:service-id sid})))))))
   (testing "an unregistered service is pending"
     (is (= {:state "pending" :next-attempt-at nil}
            (call :running-state {:service-id (random-uuid)})))))

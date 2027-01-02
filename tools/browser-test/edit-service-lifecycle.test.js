@@ -37,39 +37,34 @@ const PROBE_FN = 'tutorial-service-probe' + RUN_ID;
 const PROBE_BRANCH = 'service-lifecycle-feat' + RUN_ID;
 
 
-async function cleanup(page) {
-  try {
-    const services = await api(page, 'GET', '/api/services');
-    const list = (services && services.services) || [];
-    for (const s of list) {
-      if (s['fn-name'] === PROBE_FN) {
-        await api(page, 'DELETE', '/api/entities/service/' + s.id);
-      }
-    }
-    await api(page, 'POST', '/api/services/reconcile');
-  } catch (_) {}
-  try { await deleteFnByName(page, PROBE_FN); } catch (_) {}
-  try { await deleteFnByName(page, TICK_FN); } catch (_) {}
-  try {
-    await api(page, 'DELETE',
-              '/api/branches/' + encodeURIComponent(PROBE_BRANCH));
-  } catch (_) {}
+async function serviceRows(page) {
+  const result = await api(page, 'GET', '/api/services');
+  if (!Array.isArray(result?.services)) throw new Error('service listing failed: HTTP ' + result?.status);
+  return result.services;
+}
+
+async function clearProbeServices(page, probeId, branchId) {
+  const owned = row => row['fn-id'] === probeId && (!branchId || row['branch-id'] === branchId);
+  for (const row of (await serviceRows(page)).filter(owned)) {
+    await api(page, 'DELETE', '/api/entities/service/' + row.id);
+  }
+  await api(page, 'POST', '/api/services/reconcile');
+  if ((await serviceRows(page)).some(owned)) throw new Error('probe service still registered');
+}
+
+async function cleanup(page, probeId) {
+  // Avoid deleting a worker still referenced by a service.
+  if (probeId) await clearProbeServices(page, probeId);
+  await deleteFnByName(page, PROBE_FN);
+  await deleteFnByName(page, TICK_FN);
+  await api(page, 'DELETE', '/api/branches/' + encodeURIComponent(PROBE_BRANCH));
 }
 
 
 async function openServicePopover(page) {
   await page.goto('about:blank');
   await page.goto((process.env.GRAPHDEN_URL || 'http://localhost:9002')+'/#' + PROBE_FN);
-  // Wait for cytoscape to mount the fn-card with its `⋯` trigger and
-  // for the post-mount fit animation to drain — without the
-  // graph.animating gate, dispatchEvent below races autowait stability.
-  await page.waitForFunction(
-    () => graphReady()
-          && !!document.querySelector('button.more-actions-trigger')
-          && !graph.animating,
-    null,
-    {timeout: 20000, polling: 100});
-  await page.evaluate(() => initGraph());
+  // openRowActionsFor waits for the selected root's completed layout.
   await openRowActionsFor(page, PROBE_FN, 20000, {root: true});
   assert(await page.evaluate(name => lookups.fnMap.get(selectedFnId)?.name === name
     && rowActionsPopoverAnchor?.isConnected
@@ -102,8 +97,8 @@ async function openServicePopover(page) {
   });
   console.log('edit-service-lifecycle — create / badge / sibling-warn / toggle / delete');
 
+  let probeId;
   try {
-    await cleanup(page);
 
     // ===================================================================
     // Bind a closed thunk to the worker. The worker inherits the process effect.
@@ -125,6 +120,7 @@ async function openServicePopover(page) {
               'name=' + PROBE_FN + '&parent-ids=' + future.id);
     const probe = (await getEntities(page, PROBE_FN)).fns.find(f => f.name === PROBE_FN);
     assert(probe, 'probe fn-def created');
+    probeId = probe.id;
     const body = await writeInput(page,
       {action: 'bind', 'fn-id': probe.id, path: ['body'], 'ref-fn-id': tick.id});
     const worker = await readInput(page, probe.id);
@@ -162,7 +158,7 @@ async function openServicePopover(page) {
         siblingWarnPresent: !!p.querySelector('.service-popover-sibling-warn'),
       };
     });
-    assert(createState.title?.includes('Make service'),
+    assert(createState.title === 'Make service: :' + PROBE_FN,
            'title is "Make service: …" for create flow: '
            + JSON.stringify(createState.title));
     assert(createState.saveLabel === 'Create & reconcile',
@@ -263,14 +259,10 @@ async function openServicePopover(page) {
     const branches = await api(page, 'GET', '/api/branches');
     const featId = branches.branches.find(
       (b) => b.name === PROBE_BRANCH)?.id;
+    assert(featId, 'the sibling service has an explicit branch');
     await api(page, 'POST', '/api/entities/service',
               'fn-id=' + probe.id + '&enabled?=true&restart-policy=always'
               + '&branch-id=' + featId);
-    await page.evaluate(async () => {
-      if (typeof refreshServicesCache === 'function') {
-        await refreshServicesCache();
-      }
-    });
 
     opened = await openServicePopover(page);
     assert(opened, '⚙ re-opens after sibling service inserted');
@@ -293,18 +285,7 @@ async function openServicePopover(page) {
     // different branches, the popover may bind to whichever the
     // backend orders first. Dropping the sibling keeps the toggle/
     // delete flow unambiguously about the main-branch row.
-    const allSvcs = await api(page, 'GET', '/api/services');
-    for (const s of (allSvcs.services || [])) {
-      if (s['fn-name'] === PROBE_FN && s['branch-id'] === featId) {
-        await api(page, 'DELETE', '/api/entities/service/' + s.id);
-      }
-    }
-    await api(page, 'POST', '/api/services/reconcile');
-    await page.evaluate(async () => {
-      if (typeof refreshServicesCache === 'function') {
-        await refreshServicesCache();
-      }
-    });
+    await clearProbeServices(page, probe.id, featId);
 
     // ===================================================================
     // Phase D: toggle :enabled? false → Save → row disabled.
@@ -355,8 +336,7 @@ async function openServicePopover(page) {
       const deadline = Date.now() + 30000;
       let gone = false;
       while (Date.now() < deadline) {
-        const list = await api(page, 'GET', '/api/services');
-        if (!(list?.services || []).some((s) => s.id === persistedSvc.id)) {
+        if (!(await serviceRows(page)).some((s) => s.id === persistedSvc.id)) {
           gone = true; break;
         }
         await new Promise((r) => setTimeout(r, 200));
@@ -376,7 +356,10 @@ async function openServicePopover(page) {
     process.exitCode = 1;
     console.error('✗ test failed:', e.message);
   } finally {
-    await cleanup(page).catch(() => {});
+    await cleanup(page, probeId).catch(error => {
+      process.exitCode = 1;
+      console.error('service cleanup failed:', error.message);
+    });
     await browser.close();
   }
 })();

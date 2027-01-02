@@ -160,13 +160,18 @@
 (defbase running-entry
   "Atomic library boundary — pull the per-service entry off the
    reconciler's `@running` atom by `:service-id`. Returns the raw
-   entry map `{:stopper :started-at :start-attempts :start-failed-at}`
-   or nil when nothing is registered. The downstream reshape into a
+   entry map for a started copy, an empty attempt record for a waiting
+   service, or nil when unregistered. The downstream reshape into a
    JSON-safe shape lives in the `:enrich-running` graph fn-def
    (see fns.edn) so admins can add fields (e.g. `:thread-id`,
    `:port`) by composing on top — no Clojure edit."
   [service-id]
-  (get @recon/running service-id))
+  (let [entry (get @recon/running service-id)]
+    ;; A placeholder has a verdict (running-state), but no live copy.
+    ;; Keep it distinct from an absent service and out of the map input.
+    (if (keyword? entry)
+      {:stopper nil :started-at nil :start-attempts 0 :start-failed-at nil}
+      entry)))
 
 
 (defbase _recent-failure-facts

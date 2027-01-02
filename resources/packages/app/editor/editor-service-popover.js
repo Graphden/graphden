@@ -446,17 +446,20 @@ async function reconcileServices() {
 // shared `wireServicePopoverHandlers` binds it unchanged — and the absent
 // cardinality / pool-size controls default to singleton / none there. The
 // branch is resolved explicitly and is read-only on this dedicated form.
+function servicePopoverTitle(fnEntity, existingId) {
+  return (existingId ? 'Service: :' : 'Make service: :') + (fnEntity.name || '(anonymous)');
+}
+
 function tenantServicePopoverHtml(fnEntity, svc, branch) {
   const existingId = gdEscapeHtml(svc?.id || '');
   const enabled = svc ? !!svc['enabled?'] : true;
   const policy = svc?.['restart-policy'] || 'always';
-  const name = gdEscapeHtml(fnEntity.name || '(anonymous)');
   const radio = (val, label) =>
     '<label><input type="radio" name="service-restart-policy" value="' + val + '"'
     + (policy === val ? ' checked' : '') + '> ' + label + '</label>';
   return ''
     + '<div class="service-popover-header">'
-    +   '<span class="service-popover-title">' + (existingId ? 'Service: :' : 'Make service: :') + name + '</span>'
+    +   '<span class="service-popover-title">' + gdEscapeHtml(servicePopoverTitle(fnEntity, existingId)) + '</span>'
     +   '<button class="service-popover-close" aria-label="Close">×</button>'
     + '</div>'
     + '<div class="service-popover-body">'
@@ -621,6 +624,9 @@ function wireServicePopoverHandlers(el, fnEntity, context, tenantBranchId) {
   const saveBtn = el.querySelector('.service-popover-save-btn');
   if (saveBtn) {
     const existingId = saveBtn.dataset.existingServiceId || '';
+    // A new service has no row in the service name index yet.
+    const title = el.querySelector('.service-popover-title');
+    if (title && fnEntity.name) title.textContent = servicePopoverTitle(fnEntity, existingId);
     const originalLabel = saveBtn.textContent;
     saveBtn.addEventListener('click', async (e) => {
       e.stopPropagation();

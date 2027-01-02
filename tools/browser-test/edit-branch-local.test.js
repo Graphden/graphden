@@ -184,51 +184,13 @@ async function openServicePopover(page, fnHash) {
            'probe fn created on feat under :http-server (status '
            + createResp?.status + ')');
 
-    // Reload the entity cache so the diff modal's `lookups.fnMap` knows
-    // about the new fn — diff renders the row only if `fnMap` can be
-    // walked to detect branch-local. `loadGraphData` rebuilds the
-    // module-scope `lookups` from /api/graph/entities.
-    // Fire-and-return + poll from the node side: holding a page.evaluate
-    // open across the slow network op dies with a phantom "Execution
-    // context was destroyed" under load (see edit-phase5-sequence.test.js
-    // for the full account). waitForFunction re-issues short evaluates
-    // instead, which is immune.
-    await page.evaluate(() => {
-      if (typeof loadGraphData === 'function') loadGraphData();
-    });
-    // BEST-EFFORT settle: the probe fn lives on the FEAT branch while the
-    // page browses main, so main's branch-scoped `lookups.fnMap` may never
-    // contain it — the historical inline poll always gave up silently after
-    // its deadline and the diff still rendered from the server partial.
-    // Keep the same semantics: bounded wait, swallow the timeout.
-    await page.waitForFunction(
-      (name) => typeof lookups !== 'undefined'
-                && lookups?.fnMap
-                && Array.from(lookups.fnMap.values()).some((f) => f.name === name),
-      PROBE_FN_NAME,
-      {timeout: 5000, polling: 100}).catch(() => {});
-
-    // Drive the REVIEW dialog directly (UX-v3: Δ toggles compare mode;
-    // the 📍 badge now lives in the dialog's client-rendered change
-    // list and the inspector's diff panel — this asserts the former).
-    await page.evaluate((source) => {
-      if (typeof showReviewDialog === 'function') {
-        showReviewDialog(source);
-      }
-    }, FEAT_BRANCH);
-    await page.waitForFunction(
-      () => {
-        const m = document.querySelector('.branch-diff-modal');
-        return m && !m.classList.contains('hidden')
-               && !m.querySelector('.branch-diff-loading')
-               && m.querySelector('.bd-review-changes');
-      },
-      null,
-      {timeout: 30000, polling: 100});
-    await page.evaluate(() => {
-      const d = document.querySelector('.bd-review-changes');
-      if (d && !d.open) d.open = true;
-    });
+    // The feature branch is deliberately absent from the main graph.
+    // The dialog creates the details element before the diff arrives.
+    await page.evaluate(source => showReviewDialog(source), FEAT_BRANCH);
+    const changes = page.locator('.branch-diff-modal .bd-review-changes');
+    await changes.evaluate(details => { details.open = true; });
+    await changes.locator('.branch-diff-row .branch-diff-fn-name').first()
+      .waitFor({state: 'visible', timeout: 30000});
 
     const modalState = await page.evaluate((probeName) => {
       const modal = document.querySelector('.branch-diff-modal');

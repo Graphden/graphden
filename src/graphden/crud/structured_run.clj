@@ -437,12 +437,26 @@
      :via-names {}}))
 
 
+(defn- display-fields
+  "Only checked fields may be displayed. A graph beyond the inspection
+   budget has no displayable rows. The editor still mounts history and
+   requires its independent verified descriptor for Run and Repeat."
+  [ctx root]
+  (try
+    (project-public-input ctx root field-facts)
+    (catch clojure.lang.ExceptionInfo error
+      (let [{:keys [type code]} (ex-data error)]
+        (if (and (= :input/unresolved-contract type) (= :stored-input-function-limit code))
+          (field-facts nil)
+          (throw error))))))
+
+
 (defn free-arg-facts
-  "The editor displays the same exposed root fields that Run accepts."
+  "Display projection only. Never use empty display rows as launch authority."
   [ctx root]
   (if root
-    (display/read-display ctx [:fields root] #(project-public-input ctx root field-facts))
-    {:entries [] :via-names {}}))
+    (display/read-display ctx [:fields root] #(display-fields ctx root))
+    (field-facts nil)))
 
 
 (defn public-free-slots

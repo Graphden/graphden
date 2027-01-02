@@ -3,6 +3,7 @@
     [clojure.test :refer [deftest is use-fixtures]]
     [graphden.crud.structured-run :as run]
     [graphden.executor.test-setup :as setup]
+    [graphden.input.read-view :as view]
     [graphden.packages.records.ids :as ids]
     [graphden.test-infra.installed-stock :as installed]))
 
@@ -40,6 +41,20 @@
     (is (= [] rows))
     (is (vector? rows)))
   (is (= {:entries [] :via-names {}} (run/free-arg-facts {} nil))))
+
+
+(deftest oversized-display-does-not-grant-execution-test
+  (let [ctx (dissoc (:ctx *graph*) :input-display)
+        root (ids/fn-id "core.arithmetic" :floor)
+        reject (fn [type]
+                 (fn [& _]
+                   (throw (ex-info "inspection failed" {:type type :code :stored-input-function-limit}))))]
+    (with-redefs [view/collect (reject :input/unresolved-contract)]
+      (is (= {:entries [] :via-names {}} (run/free-arg-facts ctx root)))
+      (is (thrown? clojure.lang.ExceptionInfo (run/public-free-slots ctx root)))
+      (is (thrown? clojure.lang.ExceptionInfo (run/service-blocking-free-args ctx root))))
+    (with-redefs [view/collect (reject :authz/forbidden)]
+      (is (thrown? clojure.lang.ExceptionInfo (run/free-arg-facts ctx root))))))
 
 
 (deftest editor-shows-the-public-name-and-omits-bound-inputs-test
